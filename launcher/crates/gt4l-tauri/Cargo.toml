@@ -25,6 +25,7 @@ gt4l-disc.workspace = true
 gt4saves.workspace = true
 gt4controls.workspace = true
 gt4l-platform.workspace = true
+gt4l-lan.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

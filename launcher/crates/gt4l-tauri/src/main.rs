@@ -10,6 +10,7 @@ mod discord_presence;
 mod contract;
 #[cfg(test)]
 mod flow_audit;
+mod lan;
 mod model;
 mod pad_nav;
 mod pad_service;
@@ -143,10 +144,14 @@ fn main() {
     #[cfg(feature = "visual-check")]
     visual::seed(&app_state);
 
+    // TASK-177: the LAN play page's controller (its choices live in `lan.json` beside the settings).
+    let lan_shared = lan::new_shared(startup.user.config_dir());
     let shared: state::Shared = Arc::new(Mutex::new(app_state));
     let dirs_for_setup = dirs.clone();
     let shared_for_check = shared.clone();
     let guard_for_setup = guard.clone();
+    let lan_poller_shared = lan_shared.clone();
+    let dirs_for_lan = dirs.clone();
     let mut context = tauri::generate_context!();
     if portable {
         // TASK-098: the web view keeps its profile in `data\launcher-webview`, not in %LOCALAPPDATA%, so a portable copy
@@ -158,7 +163,10 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(shared.clone())
         .manage(guard.clone())
+        .manage(lan_shared.clone())
         .setup(move |app| {
+            // TASK-177: the LAN lobby is polled on its own thread; the page hears about changes through `lan-state`.
+            lan::spawn_poller(app.handle().clone(), lan_poller_shared.clone(), dirs_for_lan.clone());
             tray::install(app)?;
             // TASK-091: the window is shown by ui_ready; without it in 12 s the watchdog restarts in safe mode.
             webview_guard::start_watchdog(app.handle().clone(), guard_for_setup);
@@ -280,6 +288,17 @@ fn main() {
             updates::apply_update,
             updates::skip_update,
             tray::confirm_close,
+            lan::lan_state,
+            lan::lan_set_adapter,
+            lan::lan_set_name,
+            lan::lan_browse,
+            lan::lan_add_address,
+            lan::lan_host,
+            lan::lan_join,
+            lan::lan_set_ready,
+            lan::lan_start,
+            lan::lan_leave,
+            lan::lan_stop,
         ])
         .run(context);
     // TASK-091: a web view that could not start (WebView2 missing) gets the native message, not a silent exit.

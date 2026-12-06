@@ -98,12 +98,18 @@ announcement, so the UI can grey out an incompatible lobby before the player tri
 Other refusals: `lobby_full`, `name_taken` (case-insensitive, the host included), `already_started`, `wrong_lobby`
 (stale list or restarted host).
 
-What the launcher puts in the identity (TASK-177 wires it): the target of the selected game, the SHA-256 of the game
-executable it will start, a SHA-256 that identifies the game data (the extracted `CORE.GT4` or the verified disc pin),
-`gt4l_core::LAUNCHER_VERSION`, and every game patch and mod that can reach the simulation, with its value (`off` when
-off). Renderer settings (GSdx/CoreGS, resolution, upscaling, aspect ratio, FoV) stay out: they do not enter the
-simulation. Which patches belong in the list is decided per patch (TASK-177, with the owner); a control patch such as
-`trigger_full_range` changes the input records every peer receives, so it is listed until shown harmless.
+What the launcher puts in the identity (wired by TASK-177, `launcher/crates/gt4l-tauri/src/lan.rs`): the target of
+the selected game, the SHA-256 of the game executable it will start (`gt4.exe`, hashed once per file version), the
+SHA-256 that identifies the game data from the setup receipt (`CORE.GT4` for Gran Turismo 4, the disc's own executable
+for Spec II, else the prepared ELF), `gt4l_core::LAUNCHER_VERSION`, and the identity settings below with their values.
+
+**Owner decision (2026-12-06), the same for everyone:** every game patch and mod switch and value that the launcher
+passes to the game must match exactly between all players. The one list is `IDENTITY_SETTINGS` in `lan.rs`; today it
+holds `trigger_full_range` (TASK-161) and `frame_rate` (TASK-082/TASK-146, it changes how the game paces a race). Every
+other launcher setting is listed in `OUTSIDE_IDENTITY` with its reason (renderer, window, presentation, diagnostics,
+launcher-only), and a unit test fails when a setting is in neither list, so a new patch or mod cannot be forgotten.
+Renderer settings (GSdx/CoreGS, resolution, upscaling, aspect ratio, FoV) and the controls file (button mapping,
+deadzones) stay out: they do not enter the simulation.
 
 ## Lobby state and timers
 
@@ -147,6 +153,54 @@ pub struct GameStartPlan {
 It is `Serialize`/`Deserialize`, so the launcher can pass it to the game as JSON (a file or an environment variable;
 TASK-175 decides).
 
+## LAN play page (TASK-177)
+
+Settings > **LAN play** (pt-BR "Jogo em rede"), a tab after Games, drawn by `ui/js/pages/lan.js` over the Tauri commands
+of `src/lan.rs`. Keyboard, mouse and controller navigation work as on the other tabs (A enters, the D-pad walks the
+rows, B returns to the tab list); text is typed in small dialogs, like Rename on the Saves page.
+
+- **Network:** the adapter as an option selector (Automatic, which says "(Radmin VPN)" when Radmin is found, then every
+  connected adapter with its address), the chosen address under it, and, when no Radmin VPN adapter is found, the hint
+  "Install Radmin VPN and join the same network as your friends". Then **Your name** (1-24 characters, Change).
+- **Play** (the list): **Host a lobby** (dialog: lobby name up to 32 characters, players 2-6; the first time only, the
+  note that Windows may ask to allow GT4Recomp through the firewall), **Join by address** (any number of typed addresses,
+  remembered, probed with the broadcasts), and **Lobbies on the network**: name, host, players, address, and Join. A lobby
+  that does not match this launcher shows the plain reason (different game version, disc, launcher version, or "Full
+  trigger range is Off for the host and On for you") and its Join is off; a full or started lobby says so.
+- **Lobby:** the lobby name, the host's address (on the host) or the host's name, `n of max players`, each player with
+  host/you tags and Ready / Not ready, the host's list of refused joins with their reason, and the buttons: I'm ready /
+  Not ready, Start (host only, off with the reason until there are two players and everyone is ready), Leave lobby or
+  Close lobby. The network and name rows are locked while in a lobby.
+- **Start:** when every member acknowledged, each launcher has its `GameStartPlan` (written to the launcher log) and the
+  page shows "Everyone is ready. Starting the race from the launcher is not available yet: the game side of LAN play is
+  still being built. Nothing was started." with the other players and their addresses, and Back to the lobby list. No
+  game is launched (TASK-175).
+- **Messages:** the host closing the lobby, a refusal, a lost host or a start that failed appear as a notice; command
+  errors are `lan:<code>` codes that the page shows as `lan.error.<code>` in the player's language.
+
+Commands (each returns the view): `lan_state`, `lan_browse` (opens the list; async, because the identity hashes the game
+program once), `lan_set_adapter {choice}`, `lan_set_name {name}`, `lan_add_address {address}`, `lan_host {name, slots}`
+(async), `lan_join {key}` (the lobby's `address:port`), `lan_set_ready {ready}`, `lan_start`, `lan_leave`, `lan_stop`
+(the tab was left: the list closes, a lobby stays open). A background thread polls the open endpoint every 50 ms (300 ms
+when none is open) and emits `lan-state` with the view when it changed; commands only take a short lock.
+
+View: `{adapters: [{id, name, address, radmin}], adapter_choice, adapter, adapters_failed, radmin_found, player_name,
+lobby_name, max_players, max_players_limit, hosted_before, addresses, port, ready_to_play, notice, mode
+("idle"|"browsing"|"joining"|"hosting"|"member"|"started"), lobbies: [{key, address, name, host_name, players,
+max_players, phase, problem}], lobby: {name, host_name?, is_host, phase, max_players, local_slot, local_ready, players:
+[{slot, name, ready, is_host, is_you}], start_blocker, refusals: [{name, reason}]}, plan}`. `problem` and `reason` are
+the serialized `Incompatibility` and `RefusalReason`; `plan` is the `GameStartPlan`.
+
+The page's choices (name, adapter, last lobby name and size, typed addresses, whether this launcher hosted before) live
+in `lan.json` in the user config folder, beside the settings; a bad file falls back to the defaults (the default name is
+"Player" and a number, so no personal name goes on the network until the player picks one).
+
+Tests: `cargo test -p gt4l-tauri lan::` (14 tests, loopback): the identity list covers every setting, simulation values,
+address parsing, preferences round trip and repair, adapter choice with and without Radmin, name and lobby validation,
+no adapter, host/join/ready/start down to matching plans, an incompatible lobby with its reason, the host's refusal list,
+the host closing the lobby, leaving the tab, and a busy port. `ui/dev/focus-check.html?lang=en-US|pt-BR` walks the page on
+the mock (`ui/dev/mock-data.js`, `?lan=noradmin|empty|noadapter|notready|member`).
+
 ## Limits
 
 - **No internet services, no NAT traversal.** Peers must reach each other directly: the same LAN, or the same Radmin VPN
@@ -161,8 +215,8 @@ TASK-175 decides).
   LAN-broadcast support (not verified here). When broadcasts are dropped, typing the host's address always works.
 - **Several launchers on one PC** can use the loopback adapter, but each host needs its own port.
 - **Adapter listing is Windows-only** for now (Phase 3 adds Linux).
-- **Windows Firewall** may ask to allow GT4Recomp on first host; an unanswered prompt blocks incoming lobby traffic (to
-  test with TASK-177).
+- **Windows Firewall** may ask to allow GT4Recomp on first host; an unanswered prompt blocks incoming lobby traffic. The
+  page shows a note before the first host (TASK-177); the real prompt is still to be seen in an owner test.
 
 ## Tests
 

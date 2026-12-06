@@ -14,12 +14,13 @@
  *   ?scenario=render    only sets the state for docs/launcher/shots/graphics-sections.png (pad focus on Render scale,
  *                       the Graphics section in view)
  *   ?scenario=general, ?scenario=graphics  only open that Settings tab (screenshots at 1280x720; no checks run)
+ *   LAN play (TASK-177): adapter and Radmin hint, lobby list and refusal reasons, host, ready, start notice, focus
  *   Option values (rc6): no value of a .row selector or dropdown on General or Graphics wraps, in every language
  */
 (function (root) {
   "use strict";
   var GT4 = root.GT4;
-  var TABS = ["graphics", "controls", "games", "saves", "replays", "achievements", "about"];
+  var TABS = ["graphics", "controls", "games", "lan", "saves", "replays", "achievements", "about"];
   var lines = [];
   var failures = 0;
 
@@ -1701,6 +1702,156 @@
     }
   }
 
+  // Settings > LAN play (TASK-177), on the mock's LAN model (GT4_MOCK.lan plays the other players): the adapter row and
+  // the Radmin hint, the lobby list with a refused lobby and its plain reason, the D-pad walk, host with the first-host
+  // firewall note, a friend joining and getting ready, focus kept across repaints, Ready and Start, the start stopping at
+  // the "game side not ready" notice, a member's locked rows, the host closing the lobby, bad names and addresses, and
+  // the list closing when the tab is left.
+  function lanButton(key) {
+    return document.querySelector(".lan-page [data-lan=\"" + key + "\"]");
+  }
+  function lanText() {
+    var page = document.querySelector(".lan-page");
+    return page ? page.textContent : "";
+  }
+  function toastText() {
+    var box = document.getElementById("toast");
+    return box ? box.textContent : "";
+  }
+  async function lanDialogSubmit(value) {
+    var input = document.querySelector(".modal input[data-lan-input]");
+    if (input) {
+      input.value = value;
+    }
+    document.querySelector(".modal [data-default]").click();
+    await wait(150);
+  }
+
+  async function lanChecks() {
+    GT4_MOCK.lan.reset();
+    await setHash("#/settings/lan");
+    await wait(300);
+    check("the LAN play tab is in the tab list", !!sideButton("lan") && sideButton("lan").textContent === T("tab.lan"), sideButton("lan") ? sideButton("lan").textContent : "no tab");
+    var title = document.querySelector(".stage .content h1");
+    check("the LAN play page has its title", !!title && title.textContent === T("lan.page_title"), title ? title.textContent : "no title");
+    var adapterRow = document.querySelector(".lan-page [data-row=\"adapter\"]");
+    check("the adapter row shows the chosen address", !!adapterRow && adapterRow.textContent.indexOf(T("lan.adapter_address", { address: "26.12.34.56" })) >= 0, adapterRow ? adapterRow.textContent : "no row");
+    check("Automatic says it uses Radmin VPN", !!adapterRow && adapterRow.querySelector(".selector-value").textContent === T("lan.adapter_auto_radmin"), adapterRow ? adapterRow.textContent : "");
+    check("no Radmin hint while Radmin VPN is there", !document.querySelector("[data-lan-hint=\"radmin\"]"), "hint shown");
+    GT4_MOCK.lan.setRadmin(false);
+    await wait(100);
+    var hint = document.querySelector("[data-lan-hint=\"radmin\"]");
+    check("without Radmin VPN the hint says to install it and join the friends' network", !!hint && hint.textContent === T("lan.radmin_hint"), hint ? hint.textContent : "no hint");
+    check("without Radmin VPN Automatic picks the other network", lanText().indexOf(T("lan.adapter_address", { address: "192.168.0.10" })) >= 0, lanText().slice(0, 120));
+    GT4_MOCK.lan.setRadmin(true);
+    await wait(100);
+    check("the hint goes when Radmin VPN is back", !document.querySelector("[data-lan-hint=\"radmin\"]"), "hint still shown");
+
+    var lobbyRows = document.querySelectorAll(".lan-page [data-row^=\"lobby:\"]");
+    check("the list shows the lobbies found", lobbyRows.length === 2, String(lobbyRows.length));
+    var refused = document.querySelector(".lan-page [data-row=\"lobby:26.40.9.9:10040\"]");
+    var reason = T("lan.problem.setting", { setting: T("setting.trigger_full_range.label"), host: T("lan.value.off"), guest: T("lan.value.on") });
+    check("a lobby with other game options shows the plain reason", !!refused && refused.querySelector(".lan-problem").textContent === reason, refused ? refused.textContent : "no row");
+    check("its Join button is off", !!lanButton("join:26.40.9.9:10040") && lanButton("join:26.40.9.9:10040").disabled, "enabled");
+    check("a matching lobby can be joined", !!lanButton("join:26.40.1.2:10040") && !lanButton("join:26.40.1.2:10040").disabled, "disabled");
+
+    // The D-pad walk: A enters on the network row, then down through name, host, address and the lobby.
+    press("ArrowRight");
+    await wait(200);
+    var order = ["adapter", "name", "host", "address", "join:26.40.1.2:10040"];
+    var walked = true;
+    var seen = [];
+    for (var i = 0; i < order.length; i++) {
+      var key = document.activeElement && document.activeElement.getAttribute ? document.activeElement.getAttribute("data-lan") : null;
+      seen.push(key);
+      if (key !== order[i]) {
+        walked = false;
+      }
+      press("ArrowDown");
+      await wait(60);
+    }
+    check("the D-pad walks network, name, host, address and the lobby", walked, seen.join(" > "));
+    check("the D-pad does not stop on the lobby that cannot be joined", document.activeElement === lanButton("join:26.40.1.2:10040"), document.activeElement ? document.activeElement.getAttribute("data-lan") : "none");
+
+    // Host, with the first-host firewall note.
+    lanButton("host").click();
+    await wait(100);
+    var firewall = document.querySelector(".modal [data-lan-note=\"firewall\"]");
+    check("the first host shows the firewall note", !!firewall && firewall.textContent === T("lan.firewall_note"), firewall ? firewall.textContent : "no note");
+    var lobbyInput = document.querySelector(".modal input[data-lan-input=\"lobby\"]");
+    check("the lobby name box has the focus and a default name", !!lobbyInput && document.activeElement === lobbyInput && lobbyInput.value === T("lan.default_lobby_name", { name: "Player 482" }), lobbyInput ? lobbyInput.value : "no box");
+    var slotSelector = document.querySelector(".modal .selector");
+    check("the host picks up to 6 players", !!slotSelector && slotSelector.textContent === T("lan.slots_value", { count: 6 }), slotSelector ? slotSelector.textContent : "no selector");
+    slotSelector.dispatchEvent(new CustomEvent("gt4-adjust", { detail: { delta: -1 } }));
+    await lanDialogSubmit("Test lobby");
+    var lobbyName = document.querySelector(".lan-lobby-name");
+    check("hosting shows the lobby", !!lobbyName && lobbyName.textContent === "Test lobby", lobbyName ? lobbyName.textContent : "no lobby");
+    check("the chosen slots are kept", GT4_MOCK.lan.view().lobby.max_players === 5, String(GT4_MOCK.lan.view().lobby.max_players));
+    check("Start is off with one player, and says why", !!lanButton("start") && lanButton("start").disabled && lanText().indexOf(T("lan.blocker.not_enough_players")) >= 0, lanText());
+    check("the host cannot change the network or the name in a lobby", lanButton("name").disabled && document.querySelector("[data-lan=\"adapter\"]").getAttribute("aria-disabled") === "true", "not locked");
+
+    lanButton("ready").focus();
+    GT4_MOCK.lan.addPlayer("Ana", true);
+    await wait(100);
+    check("a friend joining shows in the list", document.querySelectorAll(".lan-player").length === 2 && lanText().indexOf("Ana") >= 0, String(document.querySelectorAll(".lan-player").length));
+    check("the focus stays on Ready when the lobby is drawn again", document.activeElement === lanButton("ready"), document.activeElement ? document.activeElement.outerHTML.slice(0, 60) : "none");
+    check("Start waits for everyone to be ready", lanButton("start").disabled && lanText().indexOf(T("lan.blocker.not_ready")) >= 0, lanText());
+    lanButton("ready").click();
+    await wait(100);
+    check("Ready turns into Not ready and Start comes on", lanButton("ready").textContent === T("lan.unready") && !lanButton("start").disabled, lanButton("ready").textContent);
+    GT4_MOCK.lan.refuse("Bruno", { kind: "incompatible", detail: { kind: "executable", host: "a", guest: "b" } });
+    await wait(100);
+    var refusal = document.querySelector(".lan-refusal");
+    check("the host sees who could not join and why", !!refusal && refusal.textContent === T("lan.refusal_line", { name: "Bruno", reason: T("lan.problem.executable") }), refusal ? refusal.textContent : "none");
+    lanButton("start").click();
+    await wait(150);
+    var notice = document.querySelector("[data-lan-note=\"not-ready\"]");
+    check("Start stops at the notice that the game side is not ready", !!notice && notice.textContent.indexOf(T("lan.started_text")) >= 0, notice ? notice.textContent : "no notice");
+    check("the notice names the other players", !!notice && notice.textContent.indexOf("Ana") >= 0, notice ? notice.textContent : "");
+    lanButton("back").click();
+    await wait(150);
+    check("Back returns to the lobby list", !!lanButton("host") && document.querySelectorAll(".lan-page [data-row^=\"lobby:\"]").length === 2, lanText().slice(0, 80));
+    lanButton("host").click();
+    await wait(100);
+    check("the firewall note shows only before the first lobby", !document.querySelector(".modal [data-lan-note=\"firewall\"]"), "still shown");
+    GT4.ui.topDialog().back();
+    await wait(50);
+
+    // A member: Join, the rows that cannot change, and the host closing the lobby.
+    lanButton("join:26.40.1.2:10040").click();
+    await wait(150);
+    check("joining shows the host's lobby", !!document.querySelector(".lan-lobby-name") && document.querySelector(".lan-lobby-name").textContent === "Friday night", lanText().slice(0, 80));
+    check("a member has no Start", !lanButton("start") && lanText().indexOf(T("lan.wait_host")) >= 0, lanText());
+    GT4_MOCK.lan.closeByHost();
+    await wait(150);
+    check("the host closing the lobby is said in plain words", toastText() === T("lan.closed.host_closed"), toastText());
+    check("and the list comes back", !!lanButton("host"), lanText().slice(0, 80));
+
+    // Bad input stays a plain message.
+    lanButton("name").click();
+    await wait(100);
+    await lanDialogSubmit("   ");
+    await wait(100);
+    check("an empty name is refused with a plain message", toastText() === T("lan.error.bad_name"), toastText());
+    lanButton("address").click();
+    await wait(100);
+    await lanDialogSubmit("my friend");
+    await wait(100);
+    check("a wrong address is refused with a plain message", toastText() === T("lan.error.bad_address"), toastText());
+    lanButton("address").click();
+    await wait(100);
+    await lanDialogSubmit("26.1.2.3");
+    await wait(100);
+    check("a typed address is remembered on the row", lanText().indexOf(T("lan.address_row_known", { list: "26.1.2.3" })) >= 0, lanText().slice(0, 300));
+    check("the page shows no internal names or missing texts", !/TASK-|GT4LAN|lan\.[a-z_]+\.|lan:[a-z]/.test(lanText()), lanText());
+
+    // Leaving the tab closes the list (lan_stop) after a moment; a lobby would stay open.
+    await setHash("#/settings/games");
+    await wait(1300);
+    check("leaving the tab closes the lobby list", GT4_MOCK.lan.view().mode === "idle", GT4_MOCK.lan.view().mode);
+    GT4_MOCK.lan.reset();
+  }
+
   async function run() {
     await GT4.i18n.ready;
     await wait(300);
@@ -1738,6 +1889,7 @@
       await advancedSectionChecks();
       await controlsChecks();
       await gamesChecks();
+      await lanChecks();
       await achievementsChecks();
       await shaderWindowChecks();
       await setupChecks();

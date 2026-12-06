@@ -68,6 +68,17 @@
     "allow-ra-status",
     "allow-ra-login",
     "allow-ra-logout",
-    "allow-ra-set-options"
+    "allow-ra-set-options",
+    "allow-lan-state",
+    "allow-lan-set-adapter",
+    "allow-lan-set-name",
+    "allow-lan-browse",
+    "allow-lan-add-address",
+    "allow-lan-host",
+    "allow-lan-join",
+    "allow-lan-set-ready",
+    "allow-lan-start",
+    "allow-lan-leave",
+    "allow-lan-stop"
   ]
 }

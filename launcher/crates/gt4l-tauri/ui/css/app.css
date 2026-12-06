@@ -1165,3 +1165,27 @@ body.input-pad .selector:focus .selector-arrow { color: var(--white); }
 }
 .ra-unsupported-title { font-weight: 600; color: var(--white); font-size: 14px; margin-bottom: 6px; }
 .ra-unsupported-desc { font-size: 13px; color: var(--silver); line-height: 1.45; }
+
+/* Settings > LAN play (TASK-177). */
+.lan-row .k .val { display: block; }
+.lan-row .ctl.wide .selector { width: 100%; }
+.lan-page .btn:disabled { opacity: 0.35; }
+.lan-problem { flex: 0 0 100%; font-size: 12px; color: #ffb36b; }
+.lan-row.is-incompatible .k > span:first-child { color: var(--dim); }
+.lan-player { min-height: 34px; }
+.lan-player .ctl { width: auto; }
+.lan-player.is-ready .lan-ready { color: #7fe0a0; }
+.lan-lobby-name { font: 300 20px var(--text); color: var(--white); margin: 4px 0 2px; }
+.lan-actions { padding: 10px 0; }
+.lan-actions .k { color: var(--dim); }
+.lan-refusal { margin: 2px 0; color: #ffb36b; }
+.lan-hint { color: #ffd28a; }
+.lan-notice {
+  margin: 12px 0 8px; padding: 12px 14px; border: 1px solid rgba(255, 190, 80, 0.7); border-left-width: 4px; border-radius: 3px;
+  background: rgba(255, 190, 80, 0.1); color: #ffd28a; font-size: 14px; line-height: 1.45;
+}
+.lan-notice strong { display: block; color: var(--white); margin-bottom: 4px; }
+.lan-notice p { margin: 0 0 4px; }
+.lan-dialog-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 12px; }
+.lan-dialog-row .selector { width: 200px; }
+.lan-firewall { margin: 12px 0 0; font-size: 12px; color: #ffd28a; }

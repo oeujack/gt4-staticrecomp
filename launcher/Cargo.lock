@@ -1247,6 +1247,7 @@ dependencies = [
  "gt4controls",
  "gt4l-core",
  "gt4l-disc",
+ "gt4l-lan",
  "gt4l-platform",
  "gt4saves",
  "serde",

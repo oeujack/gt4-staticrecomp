@@ -3470,10 +3470,26 @@ and game data). Rust crate tests with two lobby peers on loopback.
   6 s timeout, host leaving closes the lobby; `start` resent until every member acknowledges, then each PC gets a
   `GameStartPlan` (local address, slot, host flag, host and peer addresses, game port placeholder, race placeholder) for
   TASK-175. Tests: `cargo test -p gt4l-lan` 13 unit + 12 loopback integration tests pass (8 repeated runs, no flake);
-  clippy clean. Open for TASK-175/177: which settings go into the identity, how the plan reaches the game, firewall
-  prompt, Radmin broadcast reach (owner test).
+  clippy clean. Open for TASK-175/177: how the plan reaches the game, firewall prompt, Radmin broadcast reach (owner
+  test). The identity settings are decided (owner, 2026-12-06): every game patch and mod switch and value the launcher
+  passes to the game must match exactly between all players (list in TASK-177).
 
 ### TASK-177 — LAN play: launcher online interface (after TASK-176)
 
 Branch `Jackson/feature/interface-online`. The launcher page in the Content Manager style (`docs/ONLINE-NOTES.md`): host or
 join, player list, Radmin VPN hint, then start the game into LAN battle. Both languages (en-US, pt-BR) and the focus checks.
+- State (2026-12-06): **implemented, not merged** (no PR; merges `Jackson/feature/lan-lobby`). Settings > **LAN play**
+  (pt-BR "Jogo em rede"), described in `docs/LAN-LOBBY.md` (LAN play page): adapter selector (Automatic prefers Radmin
+  VPN) with the chosen address and the Radmin hint when none is found; player name; host (lobby name, 2-6 players,
+  first-host firewall note); join from the list or by typed address; lobbies that do not match show the plain reason and
+  cannot be joined; lobby view with players, ready state, the host's refused joins, Ready, host-only Start, Leave/Close.
+  Start stops at the `GameStartPlan` (logged) with the "game side not ready yet" notice; no game launch (TASK-175).
+  Rust: `src/lan.rs` (`LanController` without Tauri, 11 `lan_*` commands, a poller thread emitting `lan-state`, prefs in
+  `lan.json`). **Identity (owner decision, 2026-12-06):** every game patch and mod switch and value the launcher passes
+  to the game must match exactly between all players; one list `IDENTITY_SETTINGS` = `trigger_full_range`, `frame_rate`,
+  and a test forces every other setting into `OUTSIDE_IDENTITY` with a reason. Tests: 14 new `lan::` tests (loopback),
+  contract tests updated (commands.list, capability, page calls); focus checks 340/340 (en-US) and 347/347 (pt-BR) with
+  31 new LAN checks; nav-test 217/217; whole launcher workspace 702 pass, 2 fail (the known `gt4l-core` `gs_golden` and
+  `launch_contract` CRLF fixture tests of this `core.autocrlf=true` worktree); clippy clean for `lan.rs`. Open: owner test with two PCs on Radmin (broadcast reach, firewall prompt); the
+  identity hashes the game program and `CORE.GT4` but not the rest of the disc (a different dump of the same disc with
+  the same CORE passes).
