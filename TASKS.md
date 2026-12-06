@@ -3455,7 +3455,7 @@ Branch `Jackson/feature/lan-transport`. Make the game's network calls reach the 
 included), following TASK-174's recommendation. Off by default; with it off the game is identical to the reference. Needs
 CTest fixtures for the new IOP/network path and a two-instance loopback test on one PC.
 
-In progress (2026-12-06). The traced game reached the no-interface dialog. See docs/LAN-TRANSPORT.md.
+In progress (2026-12-06). Winsock and IOP fixtures pass. Two game instances reach DHCP setup. NETCNF profile storage blocks discovery. See docs/LAN-TRANSPORT.md.
 
 ### TASK-176 — LAN play: launcher lobby protocol (after TASK-174)
 

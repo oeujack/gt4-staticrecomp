@@ -991,9 +991,12 @@ target_sources(gt4vulkan PRIVATE display_aspect_hook.cpp)
 # TASK-175: LAN play. gt4_lan holds the pure parts (start plan reader, Winsock socket table); lan_iop.cpp registers the IOP
 # services and boot_hook.cpp is the gt4_after_boot() the slice513 port calls after ps2::boot(). With GT4_LAN_PLAN and
 # GT4_LAN_TRACE unset nothing is registered; a port without the hook never calls it.
-add_library(gt4_lan STATIC lan_plan.cpp)
+add_library(gt4_lan STATIC lan_plan.cpp lan_sockets.cpp)
 target_compile_options(gt4_lan PRIVATE /W4)
 target_link_libraries(gt4_lan PUBLIC ws2_32)
+add_executable(lan_iop_fixture lan_iop_fixture.cpp lan_iop.cpp)
+target_link_libraries(lan_iop_fixture PRIVATE gt4_lan ps2runtime_vulkan native_host_io "${GAME_LIBRARY}" user32 bcrypt)
+add_test(NAME native_lan_iop COMMAND lan_iop_fixture)
 target_sources(gt4vulkan PRIVATE boot_hook.cpp lan_iop.cpp)
 target_link_libraries(gt4vulkan PRIVATE gt4_lan)
 if(GT4_TARGET STREQUAL "spec2")

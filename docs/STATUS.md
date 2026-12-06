@@ -2,7 +2,7 @@
 
 ## TASK-175 LAN transport (2026-12-06)
 
-Multi-LAN Race reaches the no-interface dialog in slice514. The IOP trace and remaining ABI questions are recorded in docs/LAN-TRANSPORT.md. Winsock and two-instance tests are pending.
+The opt-in Winsock transport passes UDP, TCP and IOP scheduler fixtures. Two game processes recognized their adapters and reached DHCP setup. NETCNF profile storage on mc0 blocks discovery before socket creation. See docs/LAN-TRANSPORT.md.
 
 ## TASK-178: local build environment on a second PC (2026-12-06)
 
