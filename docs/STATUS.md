@@ -1,5 +1,12 @@
 # Current Status
 
+## TASK-178: local build environment on a second PC (2026-12-06)
+
+For TASK-175 (LAN), the v2.00 game was built from nothing on a second PC from the owner's disc (`docs/BUILD-LOCAL.md`): ELF,
+baseline, slice217 and rc14 EE units, every capsule, shader and VU table equal to their pins; plain EE library `2fa60df4...`
+(not the rc14 PGO pin); new local port `slice508-port` (scripted `--portable-check`); game `13416431...`. CTest 301/303 (two
+MTVU fixtures only exceed the timeout on this PC; both pass without one), Python 797 OK; headless boot reaches the menus.
+
 ## 1.3.0-rc14: closing as a pre-release (2026-11-04, afternoon)
 
 On top of the slice407 test build: the full trigger range on by default with a fixed-width meter (TASK-161), the shader

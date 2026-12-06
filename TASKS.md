@@ -3430,3 +3430,18 @@ compatibility pin (executable, target, disc, renderer, settings); a disposable d
 an uninterrupted run at the same guest boundary; a coordinated capture boundary (EE, VU and GS workers fenced, GPU work finished,
 in-flight card and disc I/O settled); a CoreGS 2.0 logical state independent of Vulkan handles (the external GS process separate
 or excluded); then the launcher's save and resume flow. Effort is not measured. Starts only on the owner's word after 1.3.0.
+
+### TASK-178 — Local build environment on a second PC: EE library from the owner's disc and the v2.00 game (done, 2026-12-06)
+
+Branch `Jackson/feature/lan-transport` (prerequisite of TASK-175, LAN transport). Goal: a working game build on a PC that had
+no `private/` inputs, generated from the owner's own disc. Record: `docs/BUILD-LOCAL.md`.
+- Result (2026-12-06): ELF from the disc's `CORE.GT4` = pin `10f82e22...` (the disc is VER 1.01; its CORE and executable are
+  v2.00, so only `CORE.GT4` was used). Baseline EE units identical to the frozen 328-file inventory; slice217 aspect units and
+  the rc14 hooked units identical to their pins (`83387682...`). `ps2game.lib` plain (no PGO, clang-cl 23.1.7) `2fa60df4...`,
+  which does not match the rc14 PGO library pin (expected). Every runtime capsule, the shaders and the VU1/VU0 images and
+  tables regenerated and equal to their pins. The rc14 port's hand-edited `main.cpp` has no recipe, so the edit became
+  `prepare_external_vulkan.py --portable-check` and the new port `slice508-port` (pin `docs/inputs/slice508-port.json`; a
+  local development port, not the rc14 one). `GT4_VULKAN_HEADERS` replaces the hardcoded header folder inside a PCSX2 tree.
+  Game `gt4vulkan.exe` `13416431...`; CTest 301/303 (the two MTVU ring/journal fixtures exceed the 120 s timeout because
+  `sleep_for` of microseconds lasts 15.5 ms on this PC; both pass without a time limit, 4.6 and 7.5 minutes); Python 797 OK, 73 skipped; headless boot reaches the memory card
+  dialog and the name entry screen.

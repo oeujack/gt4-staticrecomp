@@ -57,8 +57,11 @@ if(GT4_PERF_RUNTIME_SOURCE)
     set(GT4_PERF_PACING_PORT OFF)
     set(GT4_GS_STREAM_PORT OFF)
     # slice200-port is the slice191 adapter with a --portable-check entry point (main.cpp only).
+    # TASK-178: slice508-port is the same adapter with the --portable-check entry and the headless card flush made by
+    # scripts/prepare_external_vulkan.py --portable-check (its own pin docs/inputs/slice508-port.json; not the rc14 port).
     if((PORT STREQUAL "${GT4_PRIVATE_BASE}/private/slice191-gs-stream-port" OR
-        PORT STREQUAL "${GT4_PRIVATE_BASE}/private/slice200-port") AND
+        PORT STREQUAL "${GT4_PRIVATE_BASE}/private/slice200-port" OR
+        PORT STREQUAL "${GT4_PRIVATE_BASE}/private/slice508-port") AND
        SHADERS STREQUAL "${GT4_PRIVATE_BASE}/private/slice153-pacing-shaders")
         # TASK-035 (slice191): the slice153 pacing port with the GS stream seam in gs.cpp
         # (prepare_external_vulkan.py --gs-stream-hooks); needs the slice191 runtime capsule.
@@ -85,7 +88,11 @@ if(GT4_PERF_RUNTIME_SOURCE)
         message(FATAL_ERROR "Performance adapter/shaders must use a qualified 143 or 152 path")
     endif()
 endif()
-set(VULKAN_HEADERS "${GT4_ASSETS_ROOT}/private/tooling/pcsx2-slice101-source/3rdparty/vulkan/include")
+# Khronos Vulkan headers only (no PCSX2 implementation code). TASK-178: a machine without that private copy passes another
+# Khronos header folder, for example the Vulkan SDK's Include folder (docs/BUILD-LOCAL.md).
+set(GT4_VULKAN_HEADERS "${GT4_ASSETS_ROOT}/private/tooling/pcsx2-slice101-source/3rdparty/vulkan/include"
+    CACHE PATH "Khronos Vulkan header folder (contains vulkan/vulkan.h)")
+set(VULKAN_HEADERS "${GT4_VULKAN_HEADERS}")
 if(GT4_EE_PROFILE STREQUAL "production")
     set(GAME_LIBRARY "${GT4_ASSETS_ROOT}/private/reference-acceleration-study/runtime-build/ps2game.lib")
     set(expected_game_library_hash "c837d13dae027f377aecdb0c39834ede2e9463eabf7f767fda6a3c5a0762de1f")
@@ -701,6 +708,13 @@ if(GT4_PERF_RUNTIME_SOURCE)
         set(perf_manifest_path "${GT4_ROOT}/docs/inputs/slice200-gs-stream-runtime.json")
     endif()
     file(READ "${perf_manifest_path}" perf_manifest)
+    # The adapter and shader pins come from the runtime manifest, except for the TASK-178 port, which pins its own inputs
+    # (the runtime sources and receipt still come from the runtime manifest).
+    set(perf_inputs_manifest "${perf_manifest}")
+    if(PORT STREQUAL "${GT4_PRIVATE_BASE}/private/slice508-port")
+        file(READ "${GT4_ROOT}/docs/inputs/slice508-port.json" perf_inputs_manifest)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${GT4_ROOT}/docs/inputs/slice508-port.json")
+    endif()
     execute_process(COMMAND git -C "${DONOR}" rev-parse HEAD OUTPUT_VARIABLE perf_donor_head
         OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE perf_git_result)
     execute_process(COMMAND git -C "${DONOR}" status --porcelain --untracked-files=all
@@ -710,13 +724,13 @@ if(GT4_PERF_RUNTIME_SOURCE)
         message(FATAL_ERROR "Performance donor requires pinned clean checkout")
     endif()
     foreach(directory IN ITEMS PORT SHADERS)
-        string(JSON perf_input_count LENGTH "${perf_manifest}" inputs "${directory}")
+        string(JSON perf_input_count LENGTH "${perf_inputs_manifest}" inputs "${directory}")
         math(EXPR perf_input_last "${perf_input_count} - 1")
         set(expected_input_files)
         foreach(index RANGE 0 ${perf_input_last})
-            string(JSON input_name MEMBER "${perf_manifest}" inputs "${directory}" ${index})
+            string(JSON input_name MEMBER "${perf_inputs_manifest}" inputs "${directory}" ${index})
             list(APPEND expected_input_files "${input_name}")
-            string(JSON input_hash GET "${perf_manifest}" inputs "${directory}" "${input_name}")
+            string(JSON input_hash GET "${perf_inputs_manifest}" inputs "${directory}" "${input_name}")
             file(SHA256 "${${directory}}/${input_name}" actual_input_hash)
             if(NOT actual_input_hash STREQUAL input_hash)
                 message(FATAL_ERROR "Performance adapter/shader differs: ${input_name}")

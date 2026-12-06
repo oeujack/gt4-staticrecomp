@@ -66,6 +66,56 @@ GS_STREAM_HOOKS = [
 ]
 
 
+# TASK-178: the TASK-059 port entry (`--portable-check`) and the headless exit flush of the memory card (TASK-058) in the
+# derived host main.cpp, as a scripted, reversible edit. The slice200 port (pinned main.cpp b89939f7...) had the same two
+# features from a hand edit that was never recorded; this script does not reproduce that file byte for byte, so its output
+# carries its own pin (docs/inputs/slice508-port.json) under its own port name. Same anchor rules as the GS stream seam:
+# each anchor occurs exactly once and removing the replacements restores the input.
+PORTABLE_CHECK_HOOKS = [
+    ('#include <vector>\n',
+     '#include <vector>\n\n#include "install_paths.hpp"\n\n'
+     '#ifdef GT4_MEMCARD_FLUSH_OVERLAY\n'
+     'namespace ps2::iop::sio2 {\n'
+     'void flush_cards_now(); // memcard capsule sio2.cpp (scripts/prepare_memcard_flush.py)\n'
+     '}\n'
+     '#endif\n'),
+    ('    if (argc < 2) return usage();\n',
+     '    // TASK-059: prints the installed-folder paths the game would use; nothing is loaded and no window opens.\n'
+     '    if (argc == 2 && std::strcmp(argv[1], "--portable-check") == 0)\n'
+     '        return gt4::install::run_portable_check(GT4_VULKAN_SHADER_DIR);\n'
+     '    if (argc < 2) return usage();\n'),
+    ('    return emulate();\n}',
+     '    const int result = emulate();\n'
+     '#ifdef GT4_MEMCARD_FLUSH_OVERLAY\n'
+     '    // TASK-058: a save made less than 50 VBlanks before a headless run ends is written now.\n'
+     '    ps2::iop::sio2::flush_cards_now();\n'
+     '#endif\n'
+     '    return result;\n}'),
+]
+
+
+def apply_hooks(source, hooks, what):
+    """Applies (anchor, replacement) pairs, each anchor exactly once; checks that removing them restores the input."""
+    result = source
+    for anchor, replacement in hooks:
+        if result.count(anchor) != 1:
+            raise ValueError(f'{what} anchor changed in the donor source: {anchor[:60]!r}')
+        result = result.replace(anchor, replacement)
+    inverse = result
+    for anchor, replacement in reversed(hooks):
+        if inverse.count(replacement) != 1:
+            raise ValueError(f'Unexpected {what} hook reversal')
+        inverse = inverse.replace(replacement, anchor)
+    if inverse != source:
+        raise ValueError(f'{what} hooks do not reverse to the input')
+    return result
+
+
+def apply_portable_check_hooks(source):
+    """Splices the TASK-059 --portable-check entry and the TASK-058 headless card flush into the derived main.cpp."""
+    return apply_hooks(source, PORTABLE_CHECK_HOOKS, 'portable check')
+
+
 def apply_gs_stream_hooks(source):
     """Splices the TASK-035 GS stream seam into the derived gs.cpp; checks that removing it restores the input."""
     result = source
@@ -89,7 +139,7 @@ def replace_section(source, start, end, replacement):
     return source[:first] + replacement + '\n\n' + source[last:]
 
 
-def prepare(output, assets_root=None, gs_stream=False):
+def prepare(output, assets_root=None, gs_stream=False, portable_check=False):
     output = output.resolve()
     assets_root = Path(assets_root or ROOT).resolve()
     # A worktree has no private/ of its own: the derived port may live in the assets checkout's private/.
@@ -159,6 +209,8 @@ std::uint32_t g_decoded_used = 0;'''
     # Preserve the donor's CLI while refusing a silent CPU raster fallback.
     host_source = host_source.replace('    register_generated_code();',
         '    _putenv_s("PS2_GS", "gpu");\n    register_generated_code();')
+    if portable_check:
+        host_source = apply_portable_check_hooks(host_source)
     (output / 'main.cpp').write_text(host_source, encoding='utf-8')
 
 
@@ -168,5 +220,8 @@ if __name__ == '__main__':
     parser.add_argument('--assets-root', type=Path)
     parser.add_argument('--gs-stream-hooks', action='store_true',
                         help='Splice the TASK-035 GS stream seam into gs.cpp (GT4_RENDERER=pcsx2; slice191)')
+    parser.add_argument('--portable-check', action='store_true',
+                        help='TASK-178: add the TASK-059 --portable-check entry and the TASK-058 headless card flush to '
+                             'main.cpp (port slice508-port, pinned by docs/inputs/slice508-port.json)')
     options = parser.parse_args()
-    prepare(options.output, options.assets_root, options.gs_stream_hooks)
+    prepare(options.output, options.assets_root, options.gs_stream_hooks, options.portable_check)
