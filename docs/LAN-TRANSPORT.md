@@ -110,6 +110,38 @@ host also opened UDP port 5000, which carried nothing yet.
 | host -> guest | 94 to 589 | room data (7 messages) |
 | guest -> host | 46 to 402 | room data (12 messages) |
 
+## A short race, a pause and a lost peer
+
+Two headless runs of slice529 on test cards, Cross pressed every 300 frames after the join (logs in private/slice516-lan-files:
+log_h13.txt f479d9c1...a7, log_g13.txt 2dd7bdfd...86, log_h14.txt bec656af...2b, log_g14.txt aa31ac13...77; frame dumps in
+frames_h13/g13/h14/g14). The trace stops after 200,000 lines, so the packet counts below cover the first part of each race.
+
+- **Race (Confirmed).** Both games raced on Fuji Speedway 90's with the Toyota MR-S, 2 laps. Each shows the other's car on
+  track, and the positions agree (host 2nd while the guest is 1st, then the reverse).
+- **Shared clock (Confirmed).** Sorted by wall time, the dumps of both games read one rising race clock. Host frame 15000
+  and guest frame 21300 were both written at 11:53:14.2 and both show 1'16.033. The race clock ran at about wall-clock speed
+  (32.7 s of race time in 32.1 s of wall time on the host). The headless processes ran faster than 60 VBlanks per second,
+  so the race is paced by real time or by the exchange, not by the local frame count (Hypothesis: by the exchange).
+- **Race traffic (Confirmed).** UDP port 5000 (the host's second socket), unicast between the two addresses. 74 bytes is the
+  most common size, then 146, 218, 290, 362, 434 and 506 (74 plus a multiple of 72, so probably several 72-byte records in
+  one datagram; Hypothesis). There are also small 6 to 68-byte messages. Each send count on one side matches the receive
+  count on the other, to within a few.
+- **Pause (Confirmed).** Start on the guest at 11:53:12 opened "Paused: CONTINUE / EXIT" on the guest and on the host at
+  once. The shared clock stopped at 1'16.033 on both. CONTINUE on the guest resumed both games about 34 s later, and the
+  clock went on from the same value. The guest's first Start, at frame 18000, and its first CONTINUE presses had no effect.
+  Short scripted presses may be missed while the race waits on the network (Hypothesis); the owner's keyboard test will
+  show it.
+- **Lost peer (Confirmed).** When the guest process reached its frame limit and closed, the host left the race 2 to 10 s
+  later, took the interface down (INET 25 request 0x10001, -512 as before) and went back to the Arcade menu. It then started
+  an ordinary single-player race with no fault.
+
+## Owner test on one PC
+
+private/slice516-lan-files/two-windows.cmd opens two windowed slice529 games: host 127.0.0.2 and guest 127.0.0.3. Each
+window gets its own copy of a test card (window-host.ps2 from the Host = Yes card, window-guest.ps2 from the guest card).
+The logs go to window-*.log. In each window: Arcade Mode > Multi-LAN Race > the saved network configuration > Connect.
+Keyboard input goes to the focused window. A gamepad may drive both windows at once (XInput is read by each process).
+
 ## LAN off
 
 Confirmed with the slice529 game and both LAN variables unset: all 12 frame dumps (every 300 frames through 3600) are byte

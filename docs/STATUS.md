@@ -6,7 +6,9 @@ The opt-in Winsock transport passes UDP, TCP and IOP scheduler fixtures. On test
 reopened. INETCTL brings the interface up. Two local game processes (host 127.0.0.2, guest 127.0.0.3) join the same lobby
 and reach Course Select; their lobby traffic is UDP port 3658. The Multi-LAN path needed 15 new EE entry seeds (local
 library slice528, game slice529, not pinned). With LAN off, 12/12 frames and the EE cycle count match the slice510
-reference. Next: a short race and a pause test. See docs/LAN-TRANSPORT.md.
+reference. A short race works: both cars are on track with one shared clock (UDP port 5000), a pause on one game
+pauses both, and when one game closes the other leaves the race cleanly. Next: the owner's windowed test, then two PCs. See
+docs/LAN-TRANSPORT.md.
 
 ## TASK-178: local build environment on a second PC (2026-12-06)
 

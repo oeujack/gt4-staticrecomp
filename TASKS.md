@@ -3463,7 +3463,10 @@ In progress (2026-12-06):
 - 15 new EE entry seeds for the Multi-LAN Race path.
 - Two local games (host and guest, test cards) reach Course Select together; all lobby traffic is UDP port 3658.
 - LAN off: 12/12 frames and the cycle count identical to the reference.
-- Next: a short race and a pause test. See docs/LAN-TRANSPORT.md.
+- Race: the two games raced together on one shared clock (UDP port 5000).
+- Pause: a pause on one game pauses both, and both resume together.
+- Lost peer: when one game closes, the other leaves the race cleanly.
+- Next: the owner's windowed test on one PC (two windows), then two PCs. See docs/LAN-TRANSPORT.md.
 
 ### TASK-176 — LAN play: launcher lobby protocol (after TASK-174)
 
