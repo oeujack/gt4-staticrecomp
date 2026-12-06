@@ -809,6 +809,5 @@
   "lan.key.fov_adjust": "Ajuste do campo de visão",
   "lan.key.force_480p": "Modo 480p",
   "lan.key.force_widescreen": "Tela larga",
-  "lan.key.display_aspect": "Formato da tela",
-  "lan.key.aspect_fov_extra": "Campo de visão extra"
+  "lan.checking": "Conferindo os arquivos do jogo… Na primeira vez a imagem de disco inteira é lida, e isso leva um momento."
 }

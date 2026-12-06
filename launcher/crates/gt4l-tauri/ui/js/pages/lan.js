@@ -160,6 +160,7 @@
     var body = h("div", { class: "lan-page" });
     var view = null;
     var problem = ""; // why the list cannot open (an error code), shown in place of the list
+    var checking = false; // the first opening reads the game files once (a few seconds), then they are remembered
     var lastNotice = "";
     var entering = true;
 
@@ -375,6 +376,12 @@
     }
 
     function blockedSection() {
+      if (checking) {
+        return [
+          h("div", { class: "group", text: T("lan.section_play") }),
+          h("p", { class: "note lan-checking", data: { lanNote: "checking" }, text: T("lan.checking") })
+        ];
+      }
       var code = problem || (view.adapter ? "" : "no_adapter");
       return [
         h("div", { class: "group", text: T("lan.section_play") }),
@@ -507,7 +514,15 @@
     }
 
     function browse() {
-      return GT4.backend.call("lan_browse", {}).then(update, function (err) {
+      checking = true;
+      if (view) {
+        paint();
+      }
+      return GT4.backend.call("lan_browse", {}).then(function (next) {
+        checking = false;
+        update(next);
+      }, function (err) {
+        checking = false;
         var text = GT4.errorText ? GT4.errorText(err) : String(err);
         problem = text.indexOf("lan:") === 0 ? text.slice(4) : "network";
         // The view without a list: the reason and Try again.

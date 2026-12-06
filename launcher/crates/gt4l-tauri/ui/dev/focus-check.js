@@ -1729,8 +1729,14 @@
 
   async function lanChecks() {
     GT4_MOCK.lan.reset();
+    GT4_MOCK.lan.delayBrowse(600);
     await setHash("#/settings/lan");
-    await wait(300);
+    await wait(150);
+    var checkingNote = document.querySelector("[data-lan-note=\"checking\"]");
+    check("while the game files are read the page says so", !!checkingNote && checkingNote.textContent === T("lan.checking"), checkingNote ? checkingNote.textContent : lanText().slice(0, 200));
+    check("no network error shows while checking", lanText().indexOf(T("lan.error.network")) < 0, lanText());
+    await wait(700);
+    check("the list opens after the check", !document.querySelector("[data-lan-note=\"checking\"]") && !!lanButton("host"), lanText().slice(0, 200));
     check("the LAN play tab is in the tab list", !!sideButton("lan") && sideButton("lan").textContent === T("tab.lan"), sideButton("lan") ? sideButton("lan").textContent : "no tab");
     var title = document.querySelector(".stage .content h1");
     check("the LAN play page has its title", !!title && title.textContent === T("lan.page_title"), title ? title.textContent : "no title");
@@ -1843,8 +1849,6 @@
     await lanDialogSubmit("26.1.2.3");
     await wait(100);
     check("a typed address is remembered on the row", lanText().indexOf(T("lan.address_row_known", { list: "26.1.2.3" })) >= 0, lanText().slice(0, 300));
-    var shape = GT4.lanText.problem({ kind: "simulation_setting", key: "display_aspect", host: "16:9", guest: "64:27" });
-    check("a different screen shape is named in plain words", shape === T("lan.problem.setting", { setting: T("lan.key.display_aspect"), host: "16:9", guest: "64:27" }) && shape.indexOf("display_aspect") < 0, shape);
     check("the page shows no internal names or missing texts", !/TASK-|GT4LAN|lan\.[a-z_]+\.|lan:[a-z]/.test(lanText()), lanText());
 
     // Leaving the tab closes the list (lan_stop) after a moment; a lobby would stay open.

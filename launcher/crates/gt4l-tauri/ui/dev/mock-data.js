@@ -668,6 +668,7 @@
   // not set up), ?lan=member (in a friend's lobby). GT4_MOCK.lan.* lets the checks add players, lobbies and refusals.
   var lanParam = query.get("lan") || "";
   var lanIdentity = { trigger_full_range: "on", frame_rate: "60" };
+  var lanBrowseDelay = 0;
   var lanState = {
     adapters: lanParam === "noadapter" ? [] : (lanParam === "noradmin"
       ? [{ id: "{ETH}", name: "Ethernet", address: "192.168.0.10", radmin: false }]
@@ -734,6 +735,12 @@
         if (lanInLobby()) { return lanView(); }
         if (!lanAdapter()) { lanState.mode = "idle"; throw "lan:no_adapter"; }
         lanState.mode = "browsing";
+        if (lanBrowseDelay > 0) {
+          // The first opening reads the game files (the checks use it to see the "checking" note).
+          var wait = lanBrowseDelay;
+          lanBrowseDelay = 0;
+          return new Promise(function (resolve) { setTimeout(function () { resolve(lanView()); }, wait); });
+        }
         return lanView();
       case "lan_stop":
         if (lanState.mode === "browsing") { lanState.mode = "idle"; }
@@ -839,6 +846,9 @@
       lanState.mode = "browsing";
       lanState.notice = { kind: "closed", reason: { kind: "host_closed" } };
       lanEmit();
+    },
+    delayBrowse: function (ms) {
+      lanBrowseDelay = ms;
     },
     reset: function () {
       lanState.mode = "idle";

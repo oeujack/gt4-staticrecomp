@@ -45,15 +45,22 @@ pub const IDENTITY_SETTINGS: &[(&str, &str)] = &[
     ("performance_report", "adds measuring code to the game process; unclear, so inside"),
 ];
 
-/// Game patch values the launcher passes to the game that are not settings rows: fixed switches and values derived from
-/// the screen. They are part of the identity too ([`game_patch_values`]). Each key with its reason:
+/// Game patches the launcher passes to the game that are not settings rows: the build has them always on (no launcher
+/// switch exists today). They are listed in the identity with their fixed value; the executable hash covers them too.
+/// Each key with its reason:
 pub const IDENTITY_GAME_PATCHES: &[(&str, &str)] = &[
-    ("camera_360", "360-degree chase camera on the right stick (TASK-159); always on from the launcher"),
-    ("fov_adjust", "field of view on R3 + D-pad (TASK-160); always on from the launcher"),
-    ("force_480p", "the game's 480p mode (GT4_FORCE_480P); always on"),
-    ("force_widescreen", "the game's own 16:9 patch (GT4_FORCE_WIDESCREEN); always on"),
-    ("display_aspect", "screen shape that sets the game's Width, Aspect and HUD layout patch (TASK-079/080)"),
-    ("aspect_fov_extra", "the hidden extra horizontal FOV factor (GT4_ASPECT_FOV_EXTRA) when it is passed through"),
+    ("camera_360", "360-degree chase camera on the right stick (TASK-159): patches game code, transforms input"),
+    ("fov_adjust", "field of view on R3 + D-pad (TASK-160): patches game code, reads game input"),
+    ("force_480p", "the game's 480p mode (GT4_FORCE_480P): patches game code"),
+    ("force_widescreen", "the game's own 16:9 switch (GT4_FORCE_WIDESCREEN): patches game code"),
+];
+
+/// Game patch values that stay outside the identity by an explicit owner exception (2026-12-06): each player keeps their
+/// own screen shape; it changes only the picture (projection Width/Aspect and the HUD layout), not physics or input. If the
+/// owner's two-PC test shows a desync between different screen shapes, they go back inside.
+pub const OUTSIDE_GAME_PATCHES: &[(&str, &str)] = &[
+    ("display_aspect", "owner exception: the screen shape sets the projection Width/Aspect and HUD layout only"),
+    ("aspect_fov_extra", "owner exception: the hidden extra horizontal FOV factor changes the picture only"),
 ];
 
 /// Launcher settings that never touch game code or game input, with the reason. Anything a mod adds goes inside.
@@ -65,8 +72,8 @@ pub const OUTSIDE_IDENTITY: &[(&str, &str)] = &[
     ("render_scale", "renderer quality (upscaling)"),
     ("coregs_sharpening", "renderer quality (sharpening)"),
     ("graphics_card", "which graphics card renders"),
-    ("monitor", "window placement (the screen shape enters as display_aspect)"),
-    ("resolution", "window size (the screen shape enters as display_aspect)"),
+    ("monitor", "window placement"),
+    ("resolution", "window size"),
     ("fullscreen", "window mode"),
     ("performance_hud", "renderer overlay"),
     ("discord_rich_presence", "launcher status on Discord"),
@@ -77,40 +84,16 @@ pub fn identity_settings(settings: &Settings) -> BTreeMap<String, String> {
     IDENTITY_SETTINGS.iter().map(|(id, _)| (id.to_string(), settings.get(id).to_string())).collect()
 }
 
-/// The screen shape as a reduced ratio (`16:9`, `64:27`), or `primary` when no monitor is known (the game then opens on
-/// the primary monitor at its desktop size and takes its shape from it).
-pub fn screen_shape(output: Option<(u32, u32)>) -> String {
-    fn gcd(a: u32, b: u32) -> u32 {
-        if b == 0 { a } else { gcd(b, a % b) }
-    }
-    match output {
-        Some((width, height)) if width > 0 && height > 0 => {
-            let divisor = gcd(width, height);
-            format!("{}:{}", width / divisor, height / divisor)
-        }
-        _ => "primary".to_string(),
-    }
-}
-
-/// Every game patch value of [`IDENTITY_GAME_PATCHES`]: the fixed switches as the launcher passes them, the screen shape
-/// and the passed-through FOV factor (`default` when not set).
-pub fn game_patch_values(output: Option<(u32, u32)>, aspect_fov_extra: Option<&str>) -> BTreeMap<String, String> {
-    let mut values = BTreeMap::new();
-    // The launcher never sets GT4_CAMERA_360 or GT4_FOV_ADJUST and scrubs inherited GT4_ variables, so both are on.
-    values.insert("camera_360".to_string(), "on".to_string());
-    values.insert("fov_adjust".to_string(), "on".to_string());
-    values.insert("force_480p".to_string(), "on".to_string());
-    values.insert("force_widescreen".to_string(), "on".to_string());
-    values.insert("display_aspect".to_string(), screen_shape(output));
-    let extra = aspect_fov_extra.map(str::trim).filter(|value| !value.is_empty()).unwrap_or("default");
-    values.insert("aspect_fov_extra".to_string(), extra.chars().filter(|c| c.is_ascii_graphic() && *c != '"' && *c != '\\').take(32).collect());
-    values
+/// The fixed game patch values of [`IDENTITY_GAME_PATCHES`], as the launcher passes them (it never sets GT4_CAMERA_360
+/// or GT4_FOV_ADJUST and scrubs inherited GT4_ variables, so both are on).
+pub fn game_patch_values() -> BTreeMap<String, String> {
+    IDENTITY_GAME_PATCHES.iter().map(|(key, _)| (key.to_string(), "on".to_string())).collect()
 }
 
 /// The whole simulation map of the identity: the settings and the game patch values.
-pub fn identity_values(settings: &Settings, output: Option<(u32, u32)>, aspect_fov_extra: Option<&str>) -> BTreeMap<String, String> {
+pub fn identity_values(settings: &Settings) -> BTreeMap<String, String> {
     let mut values = identity_settings(settings);
-    values.extend(game_patch_values(output, aspect_fov_extra));
+    values.extend(game_patch_values());
     values
 }
 
@@ -123,8 +106,8 @@ pub fn target_of(game: &gt4l_core::games::Game) -> GameTarget {
     }
 }
 
-/// The SHA-256 that identifies the game data, from the setup receipt: `CORE.GT4` for Gran Turismo 4, the disc's own
-/// executable for Spec II, else the prepared ELF.
+/// The SHA-256 of the game's code from the setup receipt: `CORE.GT4` for Gran Turismo 4, the disc's own executable for
+/// Spec II, else the prepared ELF.
 pub fn game_data_hash(receipt: &gt4l_disc::setup::Receipt) -> String {
     let hash = if !receipt.core.sha256.is_empty() {
         receipt.core.sha256.clone()
@@ -134,6 +117,91 @@ pub fn game_data_hash(receipt: &gt4l_disc::setup::Receipt) -> String {
         receipt.elf.sha256.clone()
     };
     hash.to_ascii_lowercase()
+}
+
+/// The disc files hashed for the identity besides the code: `GT4.VOL` (the game data, about 2.4 GB; it differs between
+/// images such as Spec II variants and car packs) and every IOP module in `IRX` (small). Name (as on the disc) -> SHA-256;
+/// a missing `GT4.VOL` is recorded as `absent`.
+pub fn disc_content_hashes(image: &Path) -> Result<BTreeMap<String, String>, String> {
+    let mut iso = gt4l_disc::iso::Iso::open(image).map_err(|_| error_code("game_not_ready"))?;
+    let mut hashes = BTreeMap::new();
+    let volume = match iso.find("GT4.VOL;1") {
+        Ok(entry) => iso.sha256(&entry).map_err(|_| error_code("game_not_ready"))?,
+        Err(_) => "absent".to_string(),
+    };
+    hashes.insert("GT4.VOL".to_string(), volume);
+    if let Ok(entries) = iso.list("IRX") {
+        for entry in entries.iter().filter(|entry| entry.name.to_ascii_uppercase().contains(".IRX")) {
+            let hash = iso.sha256(entry).map_err(|_| error_code("game_not_ready"))?;
+            let name = entry.name.split(';').next().unwrap_or(&entry.name).to_ascii_uppercase();
+            hashes.insert(format!("IRX/{name}"), hash);
+        }
+    }
+    Ok(hashes)
+}
+
+/// The identity's game-data hash: one SHA-256 over the code hash and every disc file hash, in name order.
+pub fn combined_data_hash(code_hash: &str, disc: &BTreeMap<String, String>) -> String {
+    let mut text = format!("code={code_hash}\n");
+    for (name, hash) in disc {
+        text.push_str(&format!("{name}={hash}\n"));
+    }
+    gt4l_core::gs_release::sha256_hex(text.as_bytes()).to_ascii_lowercase()
+}
+
+/// The cache of [`disc_content_hashes`], one record per image, keyed by path, size and modified time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscHashRecord {
+    pub path: String,
+    pub size_bytes: u64,
+    pub modified_unix_nanos: u64,
+    pub hashes: BTreeMap<String, String>,
+}
+
+/// The file beside `lan.json` that keeps the last disc hash, so a restart does not read 2.4 GB again.
+pub const DISC_HASH_FILE: &str = "lan-disc-hash.json";
+
+static DISC_HASH: Mutex<Option<DiscHashRecord>> = Mutex::new(None);
+
+fn disc_key(image: &Path) -> Result<(String, u64, u64), String> {
+    let metadata = std::fs::metadata(image).map_err(|_| error_code("game_not_ready"))?;
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|elapsed| elapsed.as_nanos() as u64)
+        .unwrap_or(0);
+    Ok((image.display().to_string(), metadata.len(), modified))
+}
+
+/// [`disc_content_hashes`] once per image version: from memory, else from `cache_file`, else read from the image (and
+/// stored in both). Called only when the identity is built (opening the list or hosting), never on a lobby poll.
+pub fn cached_disc_hashes(image: &Path, cache_file: Option<&Path>) -> Result<BTreeMap<String, String>, String> {
+    let (path, size_bytes, modified_unix_nanos) = disc_key(image)?;
+    let matches = |record: &DiscHashRecord| {
+        record.path == path && record.size_bytes == size_bytes && record.modified_unix_nanos == modified_unix_nanos
+    };
+    let mut memory = DISC_HASH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(record) = memory.as_ref().filter(|record| matches(record)) {
+        return Ok(record.hashes.clone());
+    }
+    if let Some(file) = cache_file {
+        let stored: Option<DiscHashRecord> = std::fs::read(file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        if let Some(record) = stored.filter(|record| matches(record)) {
+            let hashes = record.hashes.clone();
+            *memory = Some(record);
+            return Ok(hashes);
+        }
+    }
+    let hashes = disc_content_hashes(image)?;
+    let record = DiscHashRecord { path, size_bytes, modified_unix_nanos, hashes: hashes.clone() };
+    if let Some(file) = cache_file {
+        if let Ok(bytes) = serde_json::to_vec_pretty(&record) {
+            let _ = std::fs::write(file, bytes);
+        }
+    }
+    *memory = Some(record);
+    Ok(hashes)
 }
 
 /// The last executable hash: (path, size, modified time, SHA-256). Hashing the game program takes a moment, so it is
@@ -161,25 +229,24 @@ fn identity_from_state(shared: &crate::state::Shared) -> Result<BuildIdentity, S
     use gt4l_disc::setup::Installed;
     let state = crate::state::lock(shared);
     let game = state.selected;
-    if !matches!(state.installed(), Installed::Ready { .. }) {
-        return Err(error_code("game_not_ready"));
-    }
     let receipt = gt4l_disc::setup::read_receipt(&state.game_dirs(game).prepared()).ok_or_else(|| error_code("game_not_ready"))?;
     let game_dir =
         gt4l_core::paths::game_directory(&crate::commands::program_directory(), state.config.dev_game_dir.as_deref());
     let executable = gt4l_core::launch::game_program(game, &game_dir);
     let settings = state.config.settings.clone();
+    let image = match state.installed() {
+        Installed::Ready { image, .. } => image,
+        _ => return Err(error_code("game_not_ready")),
+    };
+    let cache_file = state.user_dirs.config_dir().join(DISC_HASH_FILE);
     drop(state);
-    // The screen the game will open on: its shape sets the aspect patch values.
-    let monitors = gt4l_platform::display::monitors();
-    let output = gt4l_core::display::resolve_target(&monitors, settings.get("monitor"), settings.get("resolution"))
-        .map(|target| (target.output.width, target.output.height));
-    let fov_extra = std::env::var("GT4_ASPECT_FOV_EXTRA").ok();
-    let simulation = identity_values(&settings, output, fov_extra.as_deref());
+    let simulation = identity_values(&settings);
+    // GT4.VOL is read once per image version (a few seconds for 2.4 GB), then cached.
+    let disc = cached_disc_hashes(&image, Some(&cache_file))?;
     Ok(BuildIdentity {
         target: target_of(game),
         executable_sha256: executable_hash(&executable)?,
-        game_data_sha256: game_data_hash(&receipt),
+        game_data_sha256: combined_data_hash(&game_data_hash(&receipt), &disc),
         launcher_version: gt4l_core::LAUNCHER_VERSION.to_string(),
         simulation,
     })
@@ -976,31 +1043,133 @@ mod tests {
     }
 
     #[test]
-    fn identity_values_follow_the_settings_and_the_screen() {
+    fn identity_values_follow_the_settings() {
         let mut settings = Settings::default();
         settings.set("trigger_full_range", "off").unwrap();
         settings.set("frame_rate", "30").unwrap();
-        let map = identity_values(&settings, Some((2560, 1080)), None);
+        let map = identity_values(&settings);
         assert_eq!(map.len(), IDENTITY_SETTINGS.len() + IDENTITY_GAME_PATCHES.len());
         assert_eq!(map["trigger_full_range"], "off");
         assert_eq!(map["frame_rate"], "30");
         assert_eq!(map["camera_360"], "on");
         assert_eq!(map["fov_adjust"], "on");
-        assert_eq!(map["display_aspect"], "64:27");
-        assert_eq!(map["aspect_fov_extra"], "default");
         assert!(!map.contains_key("renderer"));
+        // Owner exception (2026-12-06): the screen shape stays outside.
+        for (key, _) in OUTSIDE_GAME_PATCHES {
+            assert!(!map.contains_key(*key), "{key} must stay outside the identity");
+        }
         for (key, _) in IDENTITY_GAME_PATCHES {
-            assert!(map.contains_key(*key), "{key}");
             assert!(gt4l_core::settings::definition(key).is_none(), "{key} is a settings row: list it in IDENTITY_SETTINGS");
         }
-        assert_eq!(screen_shape(Some((1920, 1080))), "16:9");
-        assert_eq!(screen_shape(Some((2560, 1440))), "16:9");
-        assert_eq!(screen_shape(Some((1366, 768))), "683:384");
-        assert_eq!(screen_shape(None), "primary");
-        assert_eq!(game_patch_values(None, Some(" 1.5 "))["aspect_fov_extra"], "1.5");
-        // The identity fits the wire limits.
         let identity = BuildIdentity { simulation: map, ..identity() };
         assert!(gt4l_lan::wire::validate_identity(&identity).is_ok());
+    }
+
+    fn disc_image(name: &str, volume: &[u8], padman: &[u8]) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("gt4l-lan-disc-{}-{name}.iso", std::process::id()));
+        let files = [
+            ("SYSTEM.CNF;1", b"BOOT2 = cdrom0:\\SCUS_973.28;1".to_vec()),
+            ("GT4.VOL;1", volume.to_vec()),
+            ("IRX/PADMAN.IRX;1", padman.to_vec()),
+            ("IRX/CDVDMAN.IRX;1", b"cdvd".to_vec()),
+        ];
+        std::fs::write(&path, gt4l_disc::testing::build_iso("GT4", &files)).unwrap();
+        path
+    }
+
+    #[test]
+    fn the_data_hash_covers_gt4_vol_and_the_iop_modules() {
+        let base = disc_image("base", b"cars and tracks", b"pad");
+        let other_volume = disc_image("vol", b"cars, tracks and a car pack", b"pad");
+        let other_module = disc_image("irx", b"cars and tracks", b"pad2");
+        let hashes = disc_content_hashes(&base).unwrap();
+        assert_eq!(hashes["GT4.VOL"], gt4l_disc::elf::sha256_hex(b"cars and tracks"));
+        assert_eq!(hashes["IRX/PADMAN.IRX"], gt4l_disc::elf::sha256_hex(b"pad"));
+        assert!(hashes.contains_key("IRX/CDVDMAN.IRX"));
+        let code = "c".repeat(64);
+        let identity_of = |path: &Path| combined_data_hash(&code, &disc_content_hashes(path).unwrap());
+        assert_ne!(identity_of(&base), identity_of(&other_volume), "a different GT4.VOL changes the identity");
+        assert_ne!(identity_of(&base), identity_of(&other_module), "a different IOP module changes the identity");
+        assert_ne!(combined_data_hash(&code, &hashes), combined_data_hash(&"d".repeat(64), &hashes), "the code counts too");
+        assert!(gt4l_lan::identity::is_sha256_hex(&identity_of(&base)));
+        for path in [base, other_volume, other_module] {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn the_disc_hash_is_cached_by_path_size_and_time() {
+        let image = disc_image("cache", b"volume", b"pad");
+        let cache = image.with_extension("json");
+        let first = cached_disc_hashes(&image, Some(&cache)).unwrap();
+        assert!(cache.exists(), "the result is stored beside the preferences");
+        // A record that matches path, size and time is used as it is, without reading the image.
+        let (path, size_bytes, modified_unix_nanos) = disc_key(&image).unwrap();
+        let planted = BTreeMap::from([("GT4.VOL".to_string(), "planted".to_string())]);
+        let record = DiscHashRecord { path, size_bytes, modified_unix_nanos, hashes: planted.clone() };
+        std::fs::write(&cache, serde_json::to_vec(&record).unwrap()).unwrap();
+        *DISC_HASH.lock().unwrap() = None;
+        assert_eq!(cached_disc_hashes(&image, Some(&cache)).unwrap(), planted);
+        // A changed image (other size) is read again.
+        std::fs::write(&image, gt4l_disc::testing::build_iso("GT4", &[("GT4.VOL;1", b"another volume, longer".repeat(200))])).unwrap();
+        let again = cached_disc_hashes(&image, Some(&cache)).unwrap();
+        assert_ne!(again, planted);
+        assert_ne!(again, first);
+        assert_eq!(again["GT4.VOL"], gt4l_disc::elf::sha256_hex(&b"another volume, longer".repeat(200)));
+        let _ = std::fs::remove_file(&image);
+        let _ = std::fs::remove_file(&cache);
+    }
+
+    #[test]
+    fn a_different_game_data_hash_is_refused() {
+        let port = 10150;
+        let mut host = controller(port, "Host");
+        let mut guest = controller(port, "Guest");
+        host.host(identity(), "Room", 4).unwrap();
+        let mut other = identity();
+        other.game_data_sha256 = "9".repeat(64);
+        guest.browse(other.clone()).unwrap();
+        guest.add_address(&lobby_key(port)).unwrap();
+        pump(&mut [&mut host, &mut guest], |c| c[1].view()["lobbies"].as_array().is_some_and(|l| !l.is_empty()));
+        assert_eq!(guest.view()["lobbies"][0]["problem"]["kind"], "game_data");
+        assert_eq!(guest.join(&lobby_key(port)), Err("lan:incompatible".to_string()));
+        // A launcher that asks anyway (no browser check) is refused by the host, which lists why.
+        let mut direct = LobbyClient::join(
+            config(port),
+            &Adapter::loopback(),
+            lobby_key(port).parse().unwrap(),
+            host_lobby_id(&host),
+            "Sneaky",
+            other,
+        )
+        .unwrap();
+        let started = Instant::now();
+        let mut closed = None;
+        while closed.is_none() && started.elapsed() < Duration::from_secs(5) {
+            host.poll();
+            for event in direct.poll() {
+                if let ClientEvent::Closed(reason) = event {
+                    closed = Some(reason);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        match closed {
+            Some(CloseReason::Refused(RefusalReason::Incompatible { detail })) => {
+                assert!(matches!(detail, gt4l_lan::Incompatibility::GameData { .. }), "{detail:?}")
+            }
+            other => panic!("expected a game data refusal, got {other:?}"),
+        }
+        let refusals = host.view()["lobby"]["refusals"].clone();
+        assert_eq!(refusals[0]["name"], "Sneaky");
+        assert_eq!(refusals[0]["reason"]["detail"]["kind"], "game_data");
+    }
+
+    fn host_lobby_id(controller: &LanController) -> u64 {
+        match &controller.mode {
+            Mode::Hosting { host, .. } => host.lobby_id(),
+            _ => panic!("not hosting"),
+        }
     }
 
     #[test]

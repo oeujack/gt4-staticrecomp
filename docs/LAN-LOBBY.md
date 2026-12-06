@@ -98,32 +98,53 @@ announcement, so the UI can grey out an incompatible lobby before the player tri
 Other refusals: `lobby_full`, `name_taken` (case-insensitive, the host included), `already_started`, `wrong_lobby`
 (stale list or restarted host).
 
-What the launcher puts in the identity (wired by TASK-177, `launcher/crates/gt4l-tauri/src/lan.rs`): the target of
-the selected game, the SHA-256 of the game executable it will start (`gt4.exe`, hashed once per file version), the
-SHA-256 that identifies the game data from the setup receipt (`CORE.GT4` for Gran Turismo 4, the disc's own executable
-for Spec II, else the prepared ELF), `gt4l_core::LAUNCHER_VERSION`, and the identity settings below with their values.
+What the launcher puts in the identity (wired by TASK-177, `launcher/crates/gt4l-tauri/src/lan.rs`):
+
+- the target of the selected game;
+- the SHA-256 of the game executable it will start (`gt4.exe`, hashed once per file version);
+- the **game data** hash: one SHA-256 over the game's code hash from the setup receipt (`CORE.GT4` for Gran Turismo 4,
+  the disc's own executable for Spec II) and the SHA-256 of every disc file that holds game data or code: `GT4.VOL` (about
+  2.4 GB; it differs between images, such as Spec II variants and car packs) and every IOP module in `IRX/`. The image is
+  read once per version: the result is cached in memory and in `lan-disc-hash.json` beside `lan.json`, keyed by the
+  image's path, size and modified time, so a restart does not read it again and no lobby poll ever reads the disc. The
+  first time, the page says "Checking your game files…" while it reads;
+- `gt4l_core::LAUNCHER_VERSION`;
+- the identity settings and game patches below with their values.
 
 **Owner decision (2026-12-06), the same for everyone:** every game patch and every mod switch and value that the
 launcher passes to the game must match exactly between all players. A setting whose effect is unclear goes inside. The
-lists live in one place, `launcher/crates/gt4l-tauri/src/lan.rs`; a unit test fails when a launcher setting is in
-neither list, so a new patch or mod cannot be forgotten.
+lists live in one place in `lan.rs`; a unit test fails when a launcher setting is in neither list, so a new patch or mod
+cannot be forgotten.
 
-Inside the identity (must match), besides the game target, executable, game data and launcher version:
+Inside the identity (must match):
 
 | Key | Kind | Reason |
 |---|---|---|
+| game target | identity field | v2.00 and Spec II never play together (decision 0072) |
 | `trigger_full_range` | setting | game patch (TASK-161): changes how the game reads throttle and brake input |
 | `frame_rate` | setting | game patch (TASK-082, TASK-146): frame skipping changes how the game paces a race |
 | `vsync` | setting | the present mode feeds the game's frame pacing; unclear, so inside |
 | `check_vu_code` | setting | runs the interpreter beside the compiled VU code inside the game; unclear, so inside |
 | `performance_report` | setting | adds measuring code to the game process; unclear, so inside |
-| `camera_360` | game patch | 360-degree chase camera on the right stick (TASK-159); always `on` from the launcher |
-| `fov_adjust` | game patch | field of view on R3 + D-pad (TASK-160); always `on` from the launcher |
-| `force_480p` | game patch | the game's 480p mode (`GT4_FORCE_480P`); always `on` |
-| `force_widescreen` | game patch | the game's own 16:9 patch (`GT4_FORCE_WIDESCREEN`); always `on` |
-| `display_aspect` | game patch | the screen shape (reduced ratio of the output size, `16:9`, `64:27`; `primary` when no monitor is known) that sets the game's Width, Aspect and HUD layout values (TASK-079/080) |
-| `aspect_fov_extra` | game patch | the hidden extra horizontal FOV factor (`GT4_ASPECT_FOV_EXTRA`) when passed through; `default` otherwise |
+| `camera_360` | game patch | 360-degree chase camera on the right stick (TASK-159): patches game code, transforms input |
+| `fov_adjust` | game patch | field of view on R3 + D-pad (TASK-160): patches game code, reads game input |
+| `force_480p` | game patch | the game's 480p mode (`GT4_FORCE_480P`): patches game code |
+| `force_widescreen` | game patch | the game's own 16:9 switch (`GT4_FORCE_WIDESCREEN`): patches game code |
 | mod switches and values | mod | every mod setting, when mods arrive (none exists in the launcher yet) |
+
+The four game patches are not launcher settings today: the build has them always on (the launcher never sets
+`GT4_CAMERA_360` or `GT4_FOV_ADJUST`, and it scrubs inherited `GT4_` variables), so they enter with the fixed value `on`.
+The executable hash covers them as well; the entries keep the rule visible and become real values when a launcher switch
+appears.
+
+**Owner exception (2026-12-06):** the screen shape stays outside. Each player keeps their own screen shape; it changes
+only the picture (the projection Width/Aspect values and the HUD layout), not physics or input. If the owner's two-PC
+test shows a desync between different screen shapes, these go back inside:
+
+| Key | Reason |
+|---|---|
+| `display_aspect` | the screen shape (from the chosen monitor and resolution) sets the projection Width/Aspect and HUD layout only |
+| `aspect_fov_extra` | the hidden extra horizontal FOV factor (`GT4_ASPECT_FOV_EXTRA`) changes the picture only |
 
 Outside the identity (never touch game code or game input):
 
@@ -136,15 +157,12 @@ Outside the identity (never touch game code or game input):
 | `render_scale` | renderer quality (upscaling) |
 | `coregs_sharpening` | renderer quality (sharpening) |
 | `graphics_card` | which graphics card renders |
-| `monitor` | window placement (the screen shape enters as `display_aspect`) |
-| `resolution` | window size (the screen shape enters as `display_aspect`) |
+| `monitor` | window placement |
+| `resolution` | window size |
 | `fullscreen` | window mode |
 | `performance_hud` | renderer overlay |
 | `discord_rich_presence` | launcher status on Discord |
-| texture packs, GS quality rows, `GT4_AUDIO_LATENCY_MS` | renderer quality and audio, not settings rows |
-
-Consequence of `display_aspect`: players whose screens have different shapes (16:9 and 21:9, or 1366x768 against
-1920x1080) cannot join each other's lobby; the page names "Screen shape" with both values.
+| texture packs, GS quality rows, `GT4_AUDIO_LATENCY_MS` | renderer quality and audio device latency, not settings rows |
 
 ## Lobby state and timers
 
@@ -230,7 +248,9 @@ The page's choices (name, adapter, last lobby name and size, typed addresses, wh
 in `lan.json` in the user config folder, beside the settings; a bad file falls back to the defaults (the default name is
 "Player" and a number, so no personal name goes on the network until the player picks one).
 
-Tests: `cargo test -p gt4l-tauri lan::` (14 tests, loopback): the identity list covers every setting, simulation values,
+Tests: `cargo test -p gt4l-tauri lan::` (17 tests, loopback): the identity list covers every setting, identity values,
+the disc hash over `GT4.VOL` and the IOP modules with its cache, a different game-data hash refused (by the list and by
+the host),
 address parsing, preferences round trip and repair, adapter choice with and without Radmin, name and lobby validation,
 no adapter, host/join/ready/start down to matching plans, an incompatible lobby with its reason, the host's refusal list,
 the host closing the lobby, leaving the tab, and a busy port. `ui/dev/focus-check.html?lang=en-US|pt-BR` walks the page on
