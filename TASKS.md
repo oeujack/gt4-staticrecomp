@@ -3448,6 +3448,17 @@ GT4 supports LAN battle for up to 6 consoles through the PS2 Network Adaptor (`d
 - Acceptance: a written report in `docs/research/LAN-PLAY.md` with the call flow, the packets and a recommended transport
   (socket-level HLE on Winsock, or a DEV9/SMAP model bridged to the host network), plus an owner test of retail LAN battle in
   PCSX2 across two PCs on Radmin VPN as the reference.
+- State (2026-12-06): **research done** (read-only, branch `Jackson/feature/lan-research`); report
+  `docs/research/LAN-PLAY.md`. Findings: LAN battle runs on Sony's SCE-RT ("RTIME") SDK of 2004-09 (DME 2.8.140 with
+  `DmeGameFind`, `rt_udp`/`rt_p2p`, MGCL) under Polyphony's `PDIRTIME::RTime` (`0x00645570`) and `PDICOMM`; the script
+  natives `mNetwork.glistLAN/gcreateLAN/gjoinLAN` and the `raceMenu*` sync family drive it (Confirmed). EE path: libnetb
+  client, SIF RPC `0x80001201`, `RTINETB.IRX` (`-send_delay=3`), `INET.IRX` sceInet calls, SMAP/DEV9 (Confirmed). Transport
+  UDP (High confidence), default port 10030 in `PDICOMM::Host` (constant Confirmed, wire use Hypothesis); the race
+  exchanges 32-byte input records with a `LAN_delay_buffer_size` option (input lockstep, High confidence); discovery
+  mechanism Unknown. Recommendation: socket-level HLE
+  of the INET (and INETCTL) library on the IOP over Winsock, bound to the player's chosen adapter (Radmin 26.x address);
+  not a DEV9/SMAP model (Radmin is layer 3). Main risk: lockstep needs bit-identical physics, so PC-to-PC on the same build
+  only. Next: the owner runs the PCSX2 + Radmin test plan in section 7 of the report (with a Wireshark capture).
 
 ### TASK-175 — LAN play: network transport in the runtime (after TASK-174)
 
