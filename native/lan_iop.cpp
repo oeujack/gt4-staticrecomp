@@ -1,6 +1,7 @@
 // TASK-175: LAN play on the IOP side (native/lan_iop.hpp).
 #include "lan_sockets.hpp"
 #include "lan_iop.hpp"
+#include "lan_iop_files.hpp"
 #include <memory>
 
 #include "iop/kernel.hpp"
@@ -129,6 +130,13 @@ void wrap_library_exports(const std::string& library, std::uint32_t table) {
 
 std::unique_ptr<Sockets> sockets;
 uint32_t local_ip, local_mask;
+// Where a datagram sent to a broadcast address goes: one unicast copy to every player of the plan and one to this game.
+// Confirmed (log_h1/log_g1, two games on 127.0.0.2/.3): Windows hands a loopback broadcast to only one of the sockets
+// bound to the port, inconsistently (3 of 55 room announcements arrived). The copy to itself keeps what the game saw
+// with one instance (its own announcements came back). On a real LAN the copies are the same as one broadcast frame.
+std::vector<uint32_t> g_broadcast_targets;
+
+bool is_broadcast(uint32_t address) { return address == 0xFFFFFFFFu || address == (local_ip | ~local_mask); }
 bool guest_range(uint32_t address, uint32_t length) {
   return address && address < ps2::iop::kRamSize && length <= ps2::iop::kRamSize - address;
 }
@@ -157,9 +165,19 @@ int transfer(const Transfer& t) {
       ps2::iop::set_ram32(t.port, ntohs(peer.sin_port));
     }
   } else if (t.addressed) {
-    peer.sin_addr.s_addr = htonl(ps2::iop::ram32(t.address + 4));
+    const uint32_t destination = ps2::iop::ram32(t.address + 4);
     peer.sin_port = htons(static_cast<unsigned short>(t.port));
-    n = sendto(s, data, t.size, 0, reinterpret_cast<sockaddr*>(&peer), length);
+    if (is_broadcast(destination) && !g_broadcast_targets.empty()) {
+      n = SOCKET_ERROR;
+      for (const uint32_t target : g_broadcast_targets) {  // the datagram counts as sent once any copy left
+        peer.sin_addr.s_addr = htonl(target);
+        const int copy = sendto(s, data, t.size, 0, reinterpret_cast<sockaddr*>(&peer), length);
+        if (copy != SOCKET_ERROR) n = copy;
+      }
+    } else {
+      peer.sin_addr.s_addr = htonl(destination);
+      n = sendto(s, data, t.size, 0, reinterpret_cast<sockaddr*>(&peer), length);
+    }
   } else {
     n = send(s, data, t.size, 0);
   }
@@ -198,9 +216,65 @@ int wait_if_pending(Cpu& c, int id, uint32_t timeout, int result, std::function<
   return result;
 }
 
+// The single native interface (id 1) and its link state as INETCTL sees it.
+//
+// High confidence (INETCTL disassembly, private/slice512-lan-research/inetctl.s 0x2750-0x2ac8): INETCTL's thread waits
+// in INET 39 sceInetWaitInterfaceEvent(timeout ms; -1 = forever; returns 0 on an event, -500 on timeout), then re-reads
+// every interface's flags with InterfaceControl(id, 8). Bit 0x2 turning on is its "interface started" event (it then
+// reads the address with request 9 and reports it); bit 0x2 turning off is "stopped".
+// Confirmed (game trace, log_p17): Connect sends InterfaceControl(1, 0x10004, 0, 0) through inetctl:5 to bring the
+// interface up. There is no DHCP here: the plan already fixed the address, so the interface is up at once.
+constexpr std::uint32_t kInterfaceBaseFlags = 0x490;  // the value answered before the link work (kept as it was)
+constexpr std::uint32_t kInterfaceUp = 0x1;       // Hypothesis: the EE side polls request 8 until this bit is set (log_p20)
+constexpr std::uint32_t kInterfaceRunning = 0x2;
+constexpr std::uint32_t kRequestFlags = 8;
+constexpr std::uint32_t kRequestUp = 0x10004;
+constexpr int kInterfaceEventWait = 0x49455654;  // wait id of a thread blocked in INET 39 ("IEVT")
+constexpr int kEventTimeout = -500;
+
+bool g_interface_up = false;
+bool g_interface_event = false;   // a state change nobody has waited for yet
+std::vector<int> g_event_waiters;  // IOP thread ids blocked in INET 39
+
+void signal_interface_event() {
+  g_interface_event = true;
+  for (const int id : g_event_waiters) {
+    kernel::Thread* thread = kernel::thread(id);
+    if (thread && thread->wait == kernel::kWaitHle && thread->wait_id == kInterfaceEventWait) kernel::wake(*thread, 0);
+  }
+  if (!g_event_waiters.empty()) g_interface_event = false;
+  g_event_waiters.clear();
+}
+
+int wait_interface_event(Cpu& c, std::uint32_t timeout_ms) {
+  if (g_interface_event) {
+    g_interface_event = false;
+    return 0;
+  }
+  if (timeout_ms == 0 || !kernel::current() || kernel::in_interrupt()) return kEventTimeout;
+  const int tid = kernel::current()->id;
+  kernel::block(c, kernel::kWaitHle, kInterfaceEventWait);
+  g_event_waiters.push_back(tid);
+  ++g_counters.blocked_waits;
+  if (timeout_ms != UINT32_MAX && static_cast<std::int32_t>(timeout_ms) > 0) {
+    kernel::schedule(kernel::now() + kernel::usec_to_cycles(static_cast<std::uint64_t>(timeout_ms) * 1000u), [tid] {
+      kernel::Thread* thread = kernel::thread(tid);
+      if (!thread || thread->wait != kernel::kWaitHle || thread->wait_id != kInterfaceEventWait) return;
+      std::erase(g_event_waiters, tid);
+      kernel::wake(*thread, static_cast<std::uint32_t>(kEventTimeout));
+    });
+  }
+  return kEventTimeout;  // replaced by the wake value when the thread resumes
+}
+
 int inet_call(unsigned ordinal, Cpu& c) {
   const auto a = c.r[4], b = c.r[5], d = c.r[6], e = c.r[7];
   switch (ordinal) {
+    case 39:
+      return wait_interface_event(c, a);
+    case 40:  // ends a wait in INET 39 (INETCTL calls it, without arguments, after it changed a configuration)
+      signal_interface_event();
+      return 0;
     case 24:
       if (!a) return 1;
       if (!b) return 0;
@@ -209,10 +283,20 @@ int inet_call(unsigned ordinal, Cpu& c) {
       return 1;
     case 25:
       if (a != 1 && a != UINT32_MAX) return -512;
+      if (b == kRequestUp && a == 1 && d == 0 && e == 0) {
+        if (!g_interface_up) {
+          g_interface_up = true;
+          signal_interface_event();
+        }
+        return 0;
+      }
       if (!guest_range(d, e)) return -512;
-      if ((b == 9 || b == 10) && e == 16) {
+      // 9 address, 10 netmask (Confirmed, docs/LAN-TRANSPORT.md); 11 broadcast address (Hypothesis: asked by the EE right
+      // after 9 when the room search starts, log_p21; the packets that follow name the address they are sent to).
+      if ((b == 9 || b == 10 || b == 11) && e == 16) {
         std::memset(ps2::iop::ram_ptr(d), 0, 16);
-        ps2::iop::set_ram32(d + 4, b == 9 ? local_ip : local_mask);
+        const std::uint32_t value = b == 9 ? local_ip : b == 10 ? local_mask : (local_ip | ~local_mask);
+        ps2::iop::set_ram32(d + 4, value);
         return 0;
       }
       if (b >= 1 && b <= 3) {
@@ -222,8 +306,8 @@ int inet_call(unsigned ordinal, Cpu& c) {
         std::memcpy(ps2::iop::ram_ptr(d), value, bytes);
         return 0;
       }
-      if (b == 8 && e == 4) {
-        ps2::iop::set_ram32(d, 1168);
+      if (b == kRequestFlags && e == 4) {
+        ps2::iop::set_ram32(d, kInterfaceBaseFlags | (g_interface_up ? kInterfaceUp | kInterfaceRunning : 0u));
         return 0;
       }
       if (b == 0 && e == 9) {
@@ -278,11 +362,11 @@ void install_network_hooks(bool trace) {
     char raw[9] = {};
     std::memcpy(raw, ps2::iop::ram_ptr(table + 12), 8);
     if (sockets && std::strcmp(raw, "inet") == 0) {
-      if (!guest_range(table, 20 + 26 * 4)) {
+      if (!guest_range(table, 20 + 40 * 4)) {
         c.r[2] = -512;
         return;
       }
-      for (unsigned ordinal : {6u, 7u, 8u, 9u, 10u, 12u, 13u, 24u, 25u}) {
+      for (unsigned ordinal : {6u, 7u, 8u, 9u, 10u, 12u, 13u, 24u, 25u, 39u, 40u}) {
         auto stub = kernel::hle_stub([ordinal](Cpu& cpu) {
           ++g_counters.calls;
           cpu.r[2] = inet_call(ordinal, cpu);
@@ -326,8 +410,16 @@ void install(const IopOptions& options) {
   g_counters = Counters{};
   g_hle_ids.clear();
   sockets.reset();
+  g_broadcast_targets.clear();
+  g_interface_up = false;
+  g_interface_event = false;
+  g_event_waiters.clear();
+  forget_device_files();
   if (options.plan) {
     local_ip = options.plan->local_address;
+    for (const PlanPeer& peer : options.plan->peers)
+      if (peer.address != local_ip) g_broadcast_targets.push_back(peer.address);
+    g_broadcast_targets.push_back(local_ip);
     sockets = std::make_unique<Sockets>();
     if (!sockets->subnet_mask(local_ip, local_mask)) {
       std::fprintf(stderr, "[lan] selected address %s is unavailable\n", format_ipv4(local_ip).c_str());
@@ -335,6 +427,8 @@ void install(const IopOptions& options) {
     }
   }
   if (sockets || options.trace) install_network_hooks(options.trace);
+  // NETCNF keeps the network profile on the memory card through ioman ("mc0:/BWNETCNF/..."): forward those calls to MCMAN.
+  if (sockets) install_device_files(options.trace);
 }
 
 std::uint32_t hle_id(const char* library, std::uint32_t ordinal) {

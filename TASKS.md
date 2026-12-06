@@ -3455,7 +3455,15 @@ Branch `Jackson/feature/lan-transport`. Make the game's network calls reach the 
 included), following TASK-174's recommendation. Off by default; with it off the game is identical to the reference. Needs
 CTest fixtures for the new IOP/network path and a two-instance loopback test on one PC.
 
-In progress (2026-12-06). Winsock and IOP fixtures pass. Two game instances reach DHCP setup. NETCNF profile storage blocks discovery. See docs/LAN-TRANSPORT.md.
+In progress (2026-12-06):
+- Fixed: the NETCNF profile is saved to and reopened from the card, through an ioman bridge to MCMAN that is installed only with a plan.
+- Native INET 39/40 interface events.
+- Broadcasts fanned out to the plan's peers.
+- SIO_UDP_CONNRESET turned off.
+- 15 new EE entry seeds for the Multi-LAN Race path.
+- Two local games (host and guest, test cards) reach Course Select together; all lobby traffic is UDP port 3658.
+- LAN off: 12/12 frames and the cycle count identical to the reference.
+- Next: a short race and a pause test. See docs/LAN-TRANSPORT.md.
 
 ### TASK-176 — LAN play: launcher lobby protocol (after TASK-174)
 

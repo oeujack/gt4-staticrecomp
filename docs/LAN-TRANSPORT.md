@@ -30,8 +30,102 @@ Confirmed from the retail modules and the menu trace: INET 24 enumerates interfa
 
 Two concurrent v2.00 processes used separate directories and fresh card images in private/slice515-lan-trace/pair-0 and pair-1. Their plans selected 127.0.0.2 and 127.0.0.3. In Arcade Mode both entered Multi-LAN Race, recognized the adapter, opened hardware settings, accepted a named profile with DHCP enabled and attempted to save it. Both stopped at the card-space dialog. Dismissing it returned to profile creation.
 
-Confirmed in both log_connect.txt traces: NETCNF tried to open mc0:/BWNETCNF/BWNETCNF. The donor IOP file layer reported an unsupported device. NETCNF export 7 returned -16 on save. The normal game save on each test card succeeded earlier. The LAN configuration path needs its own IOP card-file integration before the host and guest can reach discovery. No game socket creation or discovery datagram was observed. Discovery port, broadcast pattern, joining, race synchronization and pause behavior remain unknown. Captures of the save attempt are in frames_connect/ and sheet_connect.png in each private directory.
+This first attempt (superseded by the sections below) failed. Confirmed in both log_connect.txt traces: NETCNF tried to open mc0:/BWNETCNF/BWNETCNF. The donor IOP file layer reported an unsupported device. NETCNF export 7 returned -16 on save. The normal game save on each test card succeeded earlier. The LAN configuration path needs its own IOP card-file integration before the host and guest can reach discovery. No game socket creation or discovery datagram was observed. Discovery port, broadcast pattern, joining, race synchronization and pause behavior remain unknown. Captures of the save attempt are in frames_connect/ and sheet_connect.png in each private directory.
 
 The final game executable SHA-256 is e3968361e80a62a53dac212edd0f6f4bb12d7cd955fb10bda0e8012a6785ebc4. Both final runs reached the 15800-frame limit and repeated the save failure. The SHA-256 of log_final.txt is beb85beadc7d3f931ea6677c742ee8f5a589eb559647703ed0f94c3198fa39c5 for the host and b341a33ff9ac0eda85ceaaa5b31c09db7f078475e9b24460ae6de36807272f35 for the guest.
 
 With both LAN variables unset, all 12 frame dumps (every 300 frames through 3600) matched the slice509 reference in slice510-boot-evidence byte for byte. Both runs ended at 17694839181 EE cycles. This covers the recorded first-boot sequence.
+
+## NETCNF profile on the memory card
+
+The donor IOP file layer answers only the host devices it knows ("unsupported device" for mc0:). NETCNF reads and writes
+mc0:/BWNETCNF/BWNETCNF through ioman, and MCMAN registers the guest driver "mc" for that path (type 0x10000010, an extended
+filesystem). With a plan present, native/lan_iop_files.cpp replaces the ioman entries with a bridge:
+
+- AddDrv/DelDrv keep a table of guest drivers (init is called, a duplicate name is refused).
+- open, close, read, write, lseek, ioctl, remove, mkdir, rmdir, dopen, dclose, dread, getstat, chstat, rename, sync and
+  devctl on a registered device call the driver's own function on the calling IOP thread, then return its result. devctl
+  takes seven driver arguments, so the bridge pushes a 32-byte frame with three stack arguments and restores sp after.
+- Descriptors from the bridge start at 64, above the donor's range. Every other path and descriptor goes to the donor's
+  original ioman code unchanged.
+
+Without a plan the bridge is not installed. Confirmed on test cards only (private/slice516-lan-files): the profile was saved
+(mkdir BWNETCNF, writes to BWNETCNF.tmp, rename to BWNETCNF, NETCNF 7 returned 0). After a reboot the game listed it again
+("1 b"), so it can be opened from the card.
+
+## Interface events and addresses
+
+INETCTL waits for the interface with INET 39 (sceInetWaitInterfaceEvent: timeout in ms, -1 forever; 0 on an event, -500 on
+timeout) and stops waiting with INET 40. It brings the interface up with INET 25 request 0x10004 and then polls request 8
+(flags). Both are now native when a plan is present (Hypothesis for the exact flag meaning; the game accepted it):
+
+| INET 25 request | Answer |
+| --- | --- |
+| 8, flags | 0x490 while down; 0x493 (0x1 up, 0x2 running) after 0x10004 |
+| 0x10004, bring up | 0, marks the interface up and signals one event |
+| 9, address | the plan's local address |
+| 10, mask | the Windows adapter's mask |
+| 11, broadcast | address OR NOT mask (127.255.255.255 on loopback) |
+| 0x11001 | -512, as before; the game continues |
+
+After the event INETCTL printed "(ID=1) [ 127.0.0.2 ]" and the game left "Connecting...".
+
+## Windows socket behaviour
+
+- A datagram to the broadcast address goes, as unicast copies, to every plan peer and then to the local address. Windows
+  delivered a loopback broadcast to only one of the bound sockets, so the peers did not hear each other. The local copy
+  matches a real LAN, where a sender hears its own broadcast.
+- UDP sockets turn off SIO_UDP_CONNRESET. Without it, an ICMP "port unreachable" from a peer that has not bound yet made
+  the next recvfrom fail with WSAECONNRESET, and the game saw a storm of -508 receive errors.
+
+## Entering the lobby: EE translation coverage
+
+The Multi-LAN Race path halted three times with "no translated code" (0x0051B858, 0x00522348, 0x00520CF0). These are
+functions reached through tables built by lui+addiu far apart, through register copies, or after nop padding.
+scripts/spec2_entry_seeds.py gained a --target v200 mode, lui propagation through move/addiu/ori, and padding-tolerant
+function starts. It found 18 new candidates; 15 were added to the 1,105 accepted seeds, and 3 data addresses at 0x617xxx
+were excluded (entries-lan3.txt, 1,120 seeds, SHA-256 de586399...320c).
+
+Regenerated units: 1,273,131 instructions, 138,903 entries, 0 rejected seeds. camera360_units.py refused unit_00CE because
+the new entries renumber its switch, so it now has --allow-reseeded. That option records each such unit with both hashes in
+the receipt. The plain library slice528 has SHA-256 f0ab770f...b2f6; the game slice529 has SHA-256 758f0e68...94d5. Both
+are local and not pinned.
+
+## Two games in the same lobby
+
+Required in the game: on one console, LAN Settings (Options > Arcade Mode > LAN Settings) has Host = Yes and No. of
+Players = 2; the other console keeps Host = No. With both on No, each waits for a host forever.
+
+Confirmed (private/slice516-lan-files, log_h12.txt SHA-256 62b3525d...716d and log_g12.txt bdcfdda4...aaf): host
+127.0.0.2 and guest 127.0.0.3 both reached Course Select together. All lobby traffic used one UDP socket on port 3658. The
+host also opened UDP port 5000, which carried nothing yet.
+
+| Direction | Sizes (bytes) | Pattern |
+| --- | --- | --- |
+| guest -> broadcast | 20 | announce about every 1.5 s of game time (74 times) |
+| host -> broadcast | 6 | announce (11 times) |
+| both -> broadcast | 14, 16, 21, 64 | a few, around the join |
+| both -> peer | 16 | about 40 each way, steady exchange |
+| both -> peer | 6, 8, 10, 12, 18 | short control messages |
+| host -> guest | 94 to 589 | room data (7 messages) |
+| guest -> host | 46 to 402 | room data (12 messages) |
+
+## LAN off
+
+Confirmed with the slice529 game and both LAN variables unset: all 12 frame dumps (every 300 frames through 3600) are byte
+identical to the slice510 reference, and the run ended at 17694839181 EE cycles, as before. This includes the new EE
+library with the extra entries.
+
+## Automated checks
+
+native_lan_iop (CTest) now also covers:
+
+- the interface flags before and after 0x10004, and the broadcast address;
+- INET 39 with a pending event and with timeout 0;
+- a thread waiting forever that INET 40 releases, and a 5 ms wait that times out;
+- a broadcast that reaches the peer;
+- the file bridge with a fake guest driver: AddDrv, a duplicate name, open, read, devctl with stack arguments and sp
+  restored, close, a path on a device nobody registered, and no bridge without a plan.
+
+test_camera360_units covers --allow-reseeded. Results on this PC: CTest 302 of 304 not failed (one of them skipped). The two failures are native_mtvu_ring and
+native_mtvu_journal, which time out here; they time out the same way on the slice509 pre-LAN build. Python: 798 OK.

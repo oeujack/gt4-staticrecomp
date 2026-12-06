@@ -29,7 +29,7 @@ functions return what the original statements computed. TASK-095 replaces the te
 and y scale the same way: `st32((c.r[18].w[0] + N), V);` becomes `st32((c.r[18].w[0] + N),
 ::gt4::display_aspect::overlay_text_scale_x(V));` (or `_y`), which returns V outside a widened strobe overlay.
 
-It refuses a unit whose hash is not the pinned translation, a call line that is missing or appears twice, an output folder that
+It refuses a unit whose hash is not the pinned translation (unless --allow-reseeded, below), a call line that is missing or appears twice, an output folder that
 exists, and any result from which removing the insertions does not give the input back byte for byte. Every other file is
 copied unchanged and compared. A receipt (<output>.camera360-units.json, next to the folder) records the inventories.
 
@@ -37,7 +37,11 @@ Idea and call site from the 360 Degree Chase Camera patch by Vyerq/unko_ (v2.00)
 No patch words are used: the call sites and callees were read from the reconstructed ELFs (docs/CAMERA-360.md). The overlay call
 sites were read from the translated units (the ortho function's callers; names from gt4-decomp 3b1f2ae5b).
 
-usage: camera360_units.py <v200|spec2> <translated units folder> <fresh output folder>
+--allow-reseeded accepts hooked units that differ from the pinned translation, for a translation made with extra entry seeds
+(TASK-175: a new entry renumbers the entries of a unit, so every call into that unit from another unit changes its entry
+index). Every other check stays, and the receipt lists those units under `reseeded_units` with their hashes.
+
+usage: camera360_units.py [--allow-reseeded] <v200|spec2> <translated units folder> <fresh output folder>
 """
 import argparse
 import dataclasses
@@ -329,16 +333,18 @@ def inventory_digest(records):
     return sha256(json.dumps(records, sort_keys=True).encode())
 
 
-def make_units(target, source, output, targets=TARGETS):
+def make_units(target, source, output, targets=TARGETS, allow_reseeded=False):
     units = {unit.name: unit for unit in targets[target]}
     source, output = Path(source), Path(output)
     if output.exists():
         raise ValueError(f'{output} exists; choose a fresh folder')
-    originals, hooked = {}, {}
+    originals, hooked, reseeded = {}, {}, []
     for name, unit in units.items():
         data = (source / name).read_bytes()
         if sha256(data) != unit.sha256:
-            raise ValueError(f'{source / name} is not the pinned translation ({sha256(data)})')
+            if not allow_reseeded:
+                raise ValueError(f'{source / name} is not the pinned translation ({sha256(data)})')
+            reseeded.append({'unit': name, 'pinned_sha256': unit.sha256, 'sha256': sha256(data)})
         originals[name] = data.decode('ascii')
         hooked[name] = hook_unit_text(originals[name], unit)
         qualify_unit(originals[name], hooked[name], unit)
@@ -370,6 +376,7 @@ def make_units(target, source, output, targets=TARGETS):
                       {'hook': site.hook, 'call_site': site.place, 'return_label': f'0x{site.return_label:08X}',
                        'callee': f'0x{site.callee:08X}'} for site in unit.sites],
         } for name, unit in units.items()],
+        'reseeded_units': reseeded,
         'files': len(after),
         'source_inventory_sha256': inventory_digest(before),
         'output_inventory_sha256': inventory_digest(after),
@@ -383,8 +390,11 @@ def main(argv=None):
     parser.add_argument('target', choices=sorted(TARGETS))
     parser.add_argument('source', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--allow-reseeded', action='store_true',
+                        help='accept hooked units changed by extra entry seeds (recorded in the receipt)')
     options = parser.parse_args(argv)
-    print(json.dumps(make_units(options.target, options.source, options.output), indent=2))
+    receipt = make_units(options.target, options.source, options.output, allow_reseeded=options.allow_reseeded)
+    print(json.dumps(receipt, indent=2))
     return 0
 
 

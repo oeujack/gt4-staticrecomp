@@ -132,6 +132,12 @@ class HookTextTests(unittest.TestCase):
             wrong = units.Unit(UNIT.name, '0' * 64, UNIT.sites)
             with self.assertRaises(ValueError):
                 units.make_units('t', source, Path(folder) / 'out2', {'t': (wrong,)})  # not the pinned translation
+            # TASK-175: a re-seeded translation is accepted only on request and is listed in the receipt.
+            receipt = units.make_units('t', source, Path(folder) / 'out3', {'t': (wrong,)}, allow_reseeded=True)
+            self.assertEqual(receipt['reseeded_units'],
+                             [{'unit': 'unit_0001.cpp', 'pinned_sha256': '0' * 64, 'sha256': UNIT.sha256}])
+            self.assertEqual(receipt['units'][0]['sha256_after'], units.sha256((Path(folder) / 'out3/unit_0001.cpp').read_bytes()))
+            self.assertEqual(units.make_units('t', source, Path(folder) / 'out4', {'t': (UNIT,)})['reseeded_units'], [])
 
 
 class StatementSiteTests(unittest.TestCase):

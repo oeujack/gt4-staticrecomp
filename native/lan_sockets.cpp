@@ -1,6 +1,10 @@
 #include "lan_sockets.hpp"
 #include <climits>
 #include <iphlpapi.h>
+#include <mstcpip.h>
+#ifndef SIO_UDP_CONNRESET
+#define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)  // mstcpip.h of newer SDKs; the value is fixed by the Winsock ABI
+#endif
 #include <vector>
 #pragma comment(lib, "iphlpapi.lib")
 
@@ -31,6 +35,17 @@ int Sockets::create(unsigned kind, uint32_t address, unsigned port, uint32_t pee
       bind(sock, reinterpret_cast<const sockaddr*>(&local), sizeof local)) {
     closesocket(sock);
     return -507;
+  }
+  // Windows reports an ICMP "port unreachable" for an earlier UDP send as WSAECONNRESET on the next receive. A PS2 UDP
+  // socket has no such error: the room announcements reach ports that are not open yet (a game still in its menus), and
+  // every following receive failed with -508 (Confirmed, log_g11: 72 of 147 receives). Turn that report off.
+  if (!tcp) {
+    BOOL report = FALSE;
+    DWORD returned = 0;
+    if (WSAIoctl(sock, SIO_UDP_CONNRESET, &report, sizeof report, nullptr, 0, &returned, nullptr, nullptr)) {
+      closesocket(sock);
+      return -507;
+    }
   }
   sockaddr_in peer{};
   peer.sin_family = AF_INET;
