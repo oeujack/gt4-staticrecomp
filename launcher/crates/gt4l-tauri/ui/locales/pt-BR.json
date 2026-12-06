@@ -804,5 +804,11 @@
   "lan.error.not_host": "Só o anfitrião pode iniciar.",
   "lan.error.not_open": "A sala já está iniciando.",
   "lan.error.not_enough_players": "São necessários pelo menos dois jogadores.",
-  "lan.error.not_ready": "Todos os jogadores precisam estar prontos."
+  "lan.error.not_ready": "Todos os jogadores precisam estar prontos.",
+  "lan.key.camera_360": "Câmera de perseguição 360 graus",
+  "lan.key.fov_adjust": "Ajuste do campo de visão",
+  "lan.key.force_480p": "Modo 480p",
+  "lan.key.force_widescreen": "Tela larga",
+  "lan.key.display_aspect": "Formato da tela",
+  "lan.key.aspect_fov_extra": "Campo de visão extra"
 }

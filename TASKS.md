@@ -3486,10 +3486,13 @@ join, player list, Radmin VPN hint, then start the game into LAN battle. Both la
   Start stops at the `GameStartPlan` (logged) with the "game side not ready yet" notice; no game launch (TASK-175).
   Rust: `src/lan.rs` (`LanController` without Tauri, 11 `lan_*` commands, a poller thread emitting `lan-state`, prefs in
   `lan.json`). **Identity (owner decision, 2026-12-06):** every game patch and mod switch and value the launcher passes
-  to the game must match exactly between all players; one list `IDENTITY_SETTINGS` = `trigger_full_range`, `frame_rate`,
-  and a test forces every other setting into `OUTSIDE_IDENTITY` with a reason. Tests: 14 new `lan::` tests (loopback),
-  contract tests updated (commands.list, capability, page calls); focus checks 340/340 (en-US) and 347/347 (pt-BR) with
-  31 new LAN checks; nav-test 217/217; whole launcher workspace 702 pass, 2 fail (the known `gt4l-core` `gs_golden` and
+  to the game must match exactly between all players; inside: settings `trigger_full_range`, `frame_rate`,
+  `vsync`, `check_vu_code`, `performance_report`, game patches `camera_360`, `fov_adjust`, `force_480p`,
+  `force_widescreen`, `display_aspect` (screen shape), `aspect_fov_extra`, and every future mod setting; outside only what
+  never touches game code or input (renderer and its quality, window, launcher text, controller choice); a test forces
+  every setting into one list (`docs/LAN-LOBBY.md` lists both with reasons). Tests: 14 new `lan::` tests (loopback),
+  contract tests updated (commands.list, capability, page calls); focus checks 341/341 (en-US) and 348/348 (pt-BR) with
+  32 new LAN checks; nav-test 217/217; whole launcher workspace 702 pass, 2 fail (the known `gt4l-core` `gs_golden` and
   `launch_contract` CRLF fixture tests of this `core.autocrlf=true` worktree); clippy clean for `lan.rs`. Open: owner test with two PCs on Radmin (broadcast reach, firewall prompt); the
   identity hashes the game program and `CORE.GT4` but not the rest of the disc (a different dump of the same disc with
   the same CORE passes).

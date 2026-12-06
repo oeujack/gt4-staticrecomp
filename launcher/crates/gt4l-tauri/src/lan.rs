@@ -4,8 +4,9 @@
 //!   lobby) and turns it into the page's view. It knows nothing about Tauri, so the tests drive it on loopback.
 //! - The `lan_*` commands wrap it; a background thread ([`spawn_poller`]) polls the endpoint every 50 ms while one is
 //!   open and sends the view to the page as the `lan-state` event when it changed. No command waits on the network.
-//! - [`IDENTITY_SETTINGS`] is the one list of launcher settings that must match between players (owner decision,
-//!   2026-12-06: every game patch and mod switch and value the launcher passes to the game must match exactly).
+//! - [`IDENTITY_SETTINGS`] and [`IDENTITY_GAME_PATCHES`] are the one list of what must match between players (owner
+//!   decision, 2026-12-06: every game patch and mod switch and value the launcher passes to the game must match exactly);
+//!   [`OUTSIDE_IDENTITY`] holds only what never touches game code or game input.
 //!
 //! The start stops at the [`GameStartPlan`]: TASK-175 will launch the game with it. Errors returned to the page are
 //! stable codes (`lan:<code>`) that the page turns into text in the player's language (`lan.error.<code>`).
@@ -33,37 +34,84 @@ use gt4l_lan::{
 // Identity
 
 /// Launcher settings that are part of the LAN identity: every player in a lobby must have the same value, or the host
-/// refuses the join. This is the one list. Owner decision (2026-12-06), the same for everyone: every game patch and mod
-/// switch and value that the launcher passes to the game must match exactly between all players.
-/// - `trigger_full_range` (TASK-161) changes how the game reads the throttle and brake input that every peer receives.
-/// - `frame_rate` (TASK-082, TASK-146) changes how the game paces a running race (frame skipping); listed until shown
-///   harmless for lockstep.
-///
-/// A new game patch or mod setting goes here or in [`OUTSIDE_IDENTITY`]; a test fails until it is in one of them.
-pub const IDENTITY_SETTINGS: &[&str] = &["trigger_full_range", "frame_rate"];
+/// refuses the join. Owner decision (2026-12-06), the same for everyone: every game patch and every mod switch and value
+/// that the launcher passes to the game must match exactly between all players; a setting whose effect is unclear is
+/// inside. Each entry with its reason:
+pub const IDENTITY_SETTINGS: &[(&str, &str)] = &[
+    ("trigger_full_range", "game patch (TASK-161): changes how the game reads throttle and brake input"),
+    ("frame_rate", "game patch (TASK-082, TASK-146): frame skipping changes how the game paces a race"),
+    ("vsync", "present mode feeds the game's frame pacing; unclear, so inside"),
+    ("check_vu_code", "runs the interpreter beside the compiled VU code inside the game; unclear, so inside"),
+    ("performance_report", "adds measuring code to the game process; unclear, so inside"),
+];
 
-/// Launcher settings that never enter the identity, with the reason. None of them reaches the game's simulation.
+/// Game patch values the launcher passes to the game that are not settings rows: fixed switches and values derived from
+/// the screen. They are part of the identity too ([`game_patch_values`]). Each key with its reason:
+pub const IDENTITY_GAME_PATCHES: &[(&str, &str)] = &[
+    ("camera_360", "360-degree chase camera on the right stick (TASK-159); always on from the launcher"),
+    ("fov_adjust", "field of view on R3 + D-pad (TASK-160); always on from the launcher"),
+    ("force_480p", "the game's 480p mode (GT4_FORCE_480P); always on"),
+    ("force_widescreen", "the game's own 16:9 patch (GT4_FORCE_WIDESCREEN); always on"),
+    ("display_aspect", "screen shape that sets the game's Width, Aspect and HUD layout patch (TASK-079/080)"),
+    ("aspect_fov_extra", "the hidden extra horizontal FOV factor (GT4_ASPECT_FOV_EXTRA) when it is passed through"),
+];
+
+/// Launcher settings that never touch game code or game input, with the reason. Anything a mod adds goes inside.
 pub const OUTSIDE_IDENTITY: &[(&str, &str)] = &[
-    ("controller", "which local controller the game reads; the input itself is exchanged"),
+    ("controller", "which local controller is read; button mapping and deadzones stay local"),
     ("language", "the launcher's own text"),
     ("update_channel", "launcher updates"),
-    ("renderer", "renderer only (GSdx or CoreGS 2.0)"),
-    ("render_scale", "renderer only"),
-    ("coregs_sharpening", "renderer only"),
-    ("graphics_card", "renderer only"),
-    ("monitor", "window placement"),
-    ("resolution", "window size"),
+    ("renderer", "renderer choice (GSdx or CoreGS 2.0)"),
+    ("render_scale", "renderer quality (upscaling)"),
+    ("coregs_sharpening", "renderer quality (sharpening)"),
+    ("graphics_card", "which graphics card renders"),
+    ("monitor", "window placement (the screen shape enters as display_aspect)"),
+    ("resolution", "window size (the screen shape enters as display_aspect)"),
     ("fullscreen", "window mode"),
-    ("vsync", "presentation only"),
-    ("performance_hud", "overlay only"),
-    ("performance_report", "diagnostics only"),
-    ("check_vu_code", "diagnostics: compares the compiled code with the interpreter and keeps the same results"),
+    ("performance_hud", "renderer overlay"),
     ("discord_rich_presence", "launcher status on Discord"),
 ];
 
 /// The identity settings of this launcher with their current values.
-pub fn simulation_settings(settings: &Settings) -> BTreeMap<String, String> {
-    IDENTITY_SETTINGS.iter().map(|id| (id.to_string(), settings.get(id).to_string())).collect()
+pub fn identity_settings(settings: &Settings) -> BTreeMap<String, String> {
+    IDENTITY_SETTINGS.iter().map(|(id, _)| (id.to_string(), settings.get(id).to_string())).collect()
+}
+
+/// The screen shape as a reduced ratio (`16:9`, `64:27`), or `primary` when no monitor is known (the game then opens on
+/// the primary monitor at its desktop size and takes its shape from it).
+pub fn screen_shape(output: Option<(u32, u32)>) -> String {
+    fn gcd(a: u32, b: u32) -> u32 {
+        if b == 0 { a } else { gcd(b, a % b) }
+    }
+    match output {
+        Some((width, height)) if width > 0 && height > 0 => {
+            let divisor = gcd(width, height);
+            format!("{}:{}", width / divisor, height / divisor)
+        }
+        _ => "primary".to_string(),
+    }
+}
+
+/// Every game patch value of [`IDENTITY_GAME_PATCHES`]: the fixed switches as the launcher passes them, the screen shape
+/// and the passed-through FOV factor (`default` when not set).
+pub fn game_patch_values(output: Option<(u32, u32)>, aspect_fov_extra: Option<&str>) -> BTreeMap<String, String> {
+    let mut values = BTreeMap::new();
+    // The launcher never sets GT4_CAMERA_360 or GT4_FOV_ADJUST and scrubs inherited GT4_ variables, so both are on.
+    values.insert("camera_360".to_string(), "on".to_string());
+    values.insert("fov_adjust".to_string(), "on".to_string());
+    values.insert("force_480p".to_string(), "on".to_string());
+    values.insert("force_widescreen".to_string(), "on".to_string());
+    values.insert("display_aspect".to_string(), screen_shape(output));
+    let extra = aspect_fov_extra.map(str::trim).filter(|value| !value.is_empty()).unwrap_or("default");
+    values.insert("aspect_fov_extra".to_string(), extra.chars().filter(|c| c.is_ascii_graphic() && *c != '"' && *c != '\\').take(32).collect());
+    values
+}
+
+/// The whole simulation map of the identity: the settings and the game patch values.
+pub fn identity_values(settings: &Settings, output: Option<(u32, u32)>, aspect_fov_extra: Option<&str>) -> BTreeMap<String, String> {
+    let mut values = identity_settings(settings);
+    values.extend(game_patch_values(output, aspect_fov_extra));
+    values
 }
 
 /// The game target of a launcher game.
@@ -120,8 +168,14 @@ fn identity_from_state(shared: &crate::state::Shared) -> Result<BuildIdentity, S
     let game_dir =
         gt4l_core::paths::game_directory(&crate::commands::program_directory(), state.config.dev_game_dir.as_deref());
     let executable = gt4l_core::launch::game_program(game, &game_dir);
-    let simulation = simulation_settings(&state.config.settings);
+    let settings = state.config.settings.clone();
     drop(state);
+    // The screen the game will open on: its shape sets the aspect patch values.
+    let monitors = gt4l_platform::display::monitors();
+    let output = gt4l_core::display::resolve_target(&monitors, settings.get("monitor"), settings.get("resolution"))
+        .map(|target| (target.output.width, target.output.height));
+    let fov_extra = std::env::var("GT4_ASPECT_FOV_EXTRA").ok();
+    let simulation = identity_values(&settings, output, fov_extra.as_deref());
     Ok(BuildIdentity {
         target: target_of(game),
         executable_sha256: executable_hash(&executable)?,
@@ -909,28 +963,44 @@ mod tests {
     fn every_setting_is_classified_for_the_identity() {
         let outside: Vec<&str> = OUTSIDE_IDENTITY.iter().map(|(id, _)| *id).collect();
         for definition in gt4l_core::settings::SETTINGS {
-            let inside = IDENTITY_SETTINGS.contains(&definition.id);
+            let inside = IDENTITY_SETTINGS.iter().any(|(id, _)| *id == definition.id);
             assert!(
                 inside != outside.contains(&definition.id),
                 "setting {} must be in exactly one of IDENTITY_SETTINGS and OUTSIDE_IDENTITY",
                 definition.id
             );
         }
-        for id in IDENTITY_SETTINGS.iter().chain(outside.iter()) {
+        for id in IDENTITY_SETTINGS.iter().map(|(id, _)| id).chain(outside.iter()) {
             assert!(gt4l_core::settings::definition(id).is_some(), "{id} is not a launcher setting");
         }
     }
 
     #[test]
-    fn simulation_settings_follow_the_settings() {
+    fn identity_values_follow_the_settings_and_the_screen() {
         let mut settings = Settings::default();
         settings.set("trigger_full_range", "off").unwrap();
         settings.set("frame_rate", "30").unwrap();
-        let map = simulation_settings(&settings);
-        assert_eq!(map.len(), IDENTITY_SETTINGS.len());
+        let map = identity_values(&settings, Some((2560, 1080)), None);
+        assert_eq!(map.len(), IDENTITY_SETTINGS.len() + IDENTITY_GAME_PATCHES.len());
         assert_eq!(map["trigger_full_range"], "off");
         assert_eq!(map["frame_rate"], "30");
+        assert_eq!(map["camera_360"], "on");
+        assert_eq!(map["fov_adjust"], "on");
+        assert_eq!(map["display_aspect"], "64:27");
+        assert_eq!(map["aspect_fov_extra"], "default");
         assert!(!map.contains_key("renderer"));
+        for (key, _) in IDENTITY_GAME_PATCHES {
+            assert!(map.contains_key(*key), "{key}");
+            assert!(gt4l_core::settings::definition(key).is_none(), "{key} is a settings row: list it in IDENTITY_SETTINGS");
+        }
+        assert_eq!(screen_shape(Some((1920, 1080))), "16:9");
+        assert_eq!(screen_shape(Some((2560, 1440))), "16:9");
+        assert_eq!(screen_shape(Some((1366, 768))), "683:384");
+        assert_eq!(screen_shape(None), "primary");
+        assert_eq!(game_patch_values(None, Some(" 1.5 "))["aspect_fov_extra"], "1.5");
+        // The identity fits the wire limits.
+        let identity = BuildIdentity { simulation: map, ..identity() };
+        assert!(gt4l_lan::wire::validate_identity(&identity).is_ok());
     }
 
     #[test]

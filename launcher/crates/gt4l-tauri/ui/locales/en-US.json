@@ -804,5 +804,11 @@
   "lan.error.not_host": "Only the host can start.",
   "lan.error.not_open": "The lobby is already starting.",
   "lan.error.not_enough_players": "At least two players are needed.",
-  "lan.error.not_ready": "Every player must be ready."
+  "lan.error.not_ready": "Every player must be ready.",
+  "lan.key.camera_360": "360-degree chase camera",
+  "lan.key.fov_adjust": "Field of view adjustment",
+  "lan.key.force_480p": "480p mode",
+  "lan.key.force_widescreen": "Widescreen",
+  "lan.key.display_aspect": "Screen shape",
+  "lan.key.aspect_fov_extra": "Extra field of view"
 }

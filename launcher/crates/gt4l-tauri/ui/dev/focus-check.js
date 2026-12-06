@@ -1843,6 +1843,8 @@
     await lanDialogSubmit("26.1.2.3");
     await wait(100);
     check("a typed address is remembered on the row", lanText().indexOf(T("lan.address_row_known", { list: "26.1.2.3" })) >= 0, lanText().slice(0, 300));
+    var shape = GT4.lanText.problem({ kind: "simulation_setting", key: "display_aspect", host: "16:9", guest: "64:27" });
+    check("a different screen shape is named in plain words", shape === T("lan.problem.setting", { setting: T("lan.key.display_aspect"), host: "16:9", guest: "64:27" }) && shape.indexOf("display_aspect") < 0, shape);
     check("the page shows no internal names or missing texts", !/TASK-|GT4LAN|lan\.[a-z_]+\.|lan:[a-z]/.test(lanText()), lanText());
 
     // Leaving the tab closes the list (lan_stop) after a moment; a lobby would stay open.

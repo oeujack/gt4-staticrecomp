@@ -52,7 +52,12 @@
     return String(value);
   }
 
+  // A settings row's label, or the name of a game patch the launcher always passes (lan.key.<key>).
   function settingName(key) {
+    var patch = T("lan.key." + key);
+    if (patch !== "lan.key." + key) {
+      return patch;
+    }
     var label = T("setting." + key + ".label");
     return label === "setting." + key + ".label" ? key : label;
   }
