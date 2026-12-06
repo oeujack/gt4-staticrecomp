@@ -17,6 +17,7 @@
  *   focus=play                                      (home: focus the Play button, for screenshots)
  *   Controls: pad=A,LB,DpadRight lt=0.6 rt=0.2 lx=0.7 ly=-0.45 rx= ry= pads=2 nopad=1 (a still dev controller),
  *             select=circle mode=key capture=hold|conflict remap=1 locked=1
+ *   lan=noradmin|empty|noadapter|notready|member     (Settings > LAN play, TASK-177)
  */
 (function (root) {
   "use strict";
@@ -662,8 +663,211 @@
     return v;
   }
 
+  // TASK-177: the LAN play page. The same view shape as src/lan.rs (LanController::view); sample names and addresses
+  // only. ?lan=noradmin (no Radmin VPN adapter), ?lan=empty (no lobby found), ?lan=noadapter, ?lan=notready (the game is
+  // not set up), ?lan=member (in a friend's lobby). GT4_MOCK.lan.* lets the checks add players, lobbies and refusals.
+  var lanParam = query.get("lan") || "";
+  var lanIdentity = { trigger_full_range: "on", frame_rate: "60" };
+  var lanBrowseDelay = 0;
+  var lanState = {
+    adapters: lanParam === "noadapter" ? [] : (lanParam === "noradmin"
+      ? [{ id: "{ETH}", name: "Ethernet", address: "192.168.0.10", radmin: false }]
+      : [{ id: "{RAD}", name: "Radmin VPN", address: "26.12.34.56", radmin: true },
+         { id: "{ETH}", name: "Ethernet", address: "192.168.0.10", radmin: false }]),
+    choice: "auto",
+    name: "Player 482",
+    lobbyName: "",
+    maxPlayers: 6,
+    hostedBefore: false,
+    addresses: [],
+    mode: "idle",
+    lobbies: lanParam === "empty" ? [] : [
+      { key: "26.40.1.2:10040", address: "26.40.1.2", name: "Friday night", host_name: "Ana", players: 2, max_players: 4, phase: "open", problem: null },
+      { key: "26.40.9.9:10040", address: "26.40.9.9", name: "Old version", host_name: "Bruno", players: 1, max_players: 6, phase: "open",
+        problem: { kind: "simulation_setting", key: "trigger_full_range", host: "off", guest: "on" } }
+    ],
+    lobby: null,
+    plan: null,
+    notice: null,
+    refusals: []
+  };
+  function lanAdapter() {
+    var list = lanState.adapters;
+    if (lanState.choice === "auto") {
+      return list.filter(function (a) { return a.radmin; })[0] || list[0] || null;
+    }
+    return list.filter(function (a) { return a.id === lanState.choice; })[0] || null;
+  }
+  function lanView() {
+    var lobby = null;
+    if (lanState.lobby) {
+      var players = lanState.lobby.players;
+      var notReady = players.filter(function (p) { return !p.ready; }).length;
+      var you = players.filter(function (p) { return p.is_you; })[0];
+      lobby = {
+        name: lanState.lobby.name, host_name: lanState.lobby.host_name, is_host: lanState.lobby.is_host,
+        phase: lanState.lobby.phase || "open", max_players: lanState.lobby.max_players, local_slot: you ? you.slot : null,
+        local_ready: !!(you && you.ready), players: JSON.parse(JSON.stringify(players)),
+        start_blocker: !lanState.lobby.is_host ? null : (players.length < 2 ? "not_enough_players" : (notReady ? "not_ready" : null)),
+        refusals: lanState.refusals.slice()
+      };
+    }
+    return JSON.parse(JSON.stringify({
+      adapters: lanState.adapters, adapter_choice: lanState.choice, adapter: lanAdapter(), adapters_failed: false,
+      radmin_found: lanState.adapters.some(function (a) { return a.radmin; }), player_name: lanState.name,
+      lobby_name: lanState.lobbyName, max_players: lanState.maxPlayers, max_players_limit: 6, hosted_before: lanState.hostedBefore,
+      addresses: lanState.addresses, port: 10040, ready_to_play: lanParam !== "notready", notice: lanState.notice,
+      mode: lanState.mode, lobbies: lanState.mode === "browsing" ? lanState.lobbies : [], lobby: lobby, plan: lanState.plan
+    }));
+  }
+  function lanInLobby() {
+    return lanState.mode === "hosting" || lanState.mode === "member" || lanState.mode === "joining" || lanState.mode === "started";
+  }
+  function lanEmit() {
+    emit("lan-state", lanView());
+  }
+  function lanInvoke(command, args) {
+    switch (command) {
+      case "lan_state":
+        return lanView();
+      case "lan_browse":
+        if (lanParam === "notready") { throw "lan:game_not_ready"; }
+        if (lanInLobby()) { return lanView(); }
+        if (!lanAdapter()) { lanState.mode = "idle"; throw "lan:no_adapter"; }
+        lanState.mode = "browsing";
+        if (lanBrowseDelay > 0) {
+          // The first opening reads the game files (the checks use it to see the "checking" note).
+          var wait = lanBrowseDelay;
+          lanBrowseDelay = 0;
+          return new Promise(function (resolve) { setTimeout(function () { resolve(lanView()); }, wait); });
+        }
+        return lanView();
+      case "lan_stop":
+        if (lanState.mode === "browsing") { lanState.mode = "idle"; }
+        return lanView();
+      case "lan_set_adapter":
+        if (lanInLobby()) { throw "lan:busy"; }
+        lanState.choice = args.choice;
+        return lanView();
+      case "lan_set_name": {
+        var name = String(args.name || "").trim();
+        if (lanInLobby()) { throw "lan:busy"; }
+        if (!name || name.length > 24) { throw "lan:bad_name"; }
+        lanState.name = name;
+        return lanView();
+      }
+      case "lan_add_address": {
+        var text = String(args.address || "").trim();
+        if (!/^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(text)) { throw "lan:bad_address"; }
+        if (lanState.mode !== "browsing") { throw "lan:not_browsing"; }
+        lanState.addresses = [text].concat(lanState.addresses.filter(function (a) { return a !== text; })).slice(0, 8);
+        return lanView();
+      }
+      case "lan_host": {
+        var lobbyName = String(args.name || "").trim();
+        if (lanInLobby()) { throw "lan:busy"; }
+        if (!lobbyName || lobbyName.length > 32) { throw "lan:bad_lobby_name"; }
+        lanState.lobbyName = lobbyName;
+        lanState.maxPlayers = args.slots;
+        lanState.hostedBefore = true;
+        lanState.mode = "hosting";
+        lanState.refusals = [];
+        lanState.notice = null;
+        lanState.lobby = { name: lobbyName, is_host: true, max_players: args.slots, phase: "open",
+          players: [{ slot: 0, name: lanState.name, ready: false, is_host: true, is_you: true }] };
+        return lanView();
+      }
+      case "lan_join": {
+        var found = lanState.lobbies.filter(function (l) { return l.key === args.key; })[0];
+        if (!found) { throw "lan:lobby_gone"; }
+        if (found.problem) { throw "lan:incompatible"; }
+        lanState.mode = "member";
+        lanState.notice = null;
+        lanState.lobby = { name: found.name, host_name: found.host_name, is_host: false, max_players: found.max_players, phase: "open",
+          players: [{ slot: 0, name: found.host_name, ready: true, is_host: true, is_you: false },
+                    { slot: 1, name: lanState.name, ready: false, is_host: false, is_you: true }] };
+        return lanView();
+      }
+      case "lan_set_ready": {
+        if (!lanState.lobby || lanState.mode === "started") { throw "lan:not_in_lobby"; }
+        lanState.lobby.players.forEach(function (p) { if (p.is_you) { p.ready = !!args.ready; } });
+        return lanView();
+      }
+      case "lan_start": {
+        if (lanState.mode !== "hosting") { throw "lan:not_host"; }
+        var view = lanView();
+        if (view.lobby.start_blocker) { throw "lan:" + view.lobby.start_blocker; }
+        lanState.mode = "started";
+        lanState.plan = { lobby_id: 1, start_id: 7, local_address: "26.12.34.56", local_slot: 0, local_name: lanState.name, is_host: true,
+          host_address: "26.12.34.56", game_port: 10030, race: {},
+          peers: lanState.lobby.players.filter(function (p) { return !p.is_you; }).map(function (p, i) {
+            return { slot: p.slot, name: p.name, address: "26.40.0." + (i + 2), is_host: false };
+          }) };
+        return lanView();
+      }
+      case "lan_leave":
+        lanState.lobby = null;
+        lanState.plan = null;
+        lanState.refusals = [];
+        lanState.mode = lanAdapter() ? "browsing" : "idle";
+        return lanView();
+      default:
+        throw new Error("Mock has no command " + command);
+    }
+  }
+  if (lanParam === "member") {
+    setTimeout(function () { lanState.mode = "browsing"; lanInvoke("lan_join", { key: "26.40.1.2:10040" }); }, 0);
+  }
+  // What the checks use to play the other players' part.
+  var lanControl = {
+    view: lanView,
+    identity: lanIdentity,
+    setRadmin: function (on) {
+      lanState.adapters = on
+        ? [{ id: "{RAD}", name: "Radmin VPN", address: "26.12.34.56", radmin: true }, { id: "{ETH}", name: "Ethernet", address: "192.168.0.10", radmin: false }]
+        : [{ id: "{ETH}", name: "Ethernet", address: "192.168.0.10", radmin: false }];
+      lanEmit();
+    },
+    addPlayer: function (name, ready) {
+      var players = lanState.lobby.players;
+      players.push({ slot: players.length, name: name, ready: !!ready, is_host: false, is_you: false });
+      lanEmit();
+    },
+    setReady: function (name, ready) {
+      lanState.lobby.players.forEach(function (p) { if (p.name === name) { p.ready = !!ready; } });
+      lanEmit();
+    },
+    refuse: function (name, reason) {
+      lanState.refusals.unshift({ name: name, reason: reason });
+      lanEmit();
+    },
+    closeByHost: function () {
+      lanState.lobby = null;
+      lanState.mode = "browsing";
+      lanState.notice = { kind: "closed", reason: { kind: "host_closed" } };
+      lanEmit();
+    },
+    delayBrowse: function (ms) {
+      lanBrowseDelay = ms;
+    },
+    reset: function () {
+      lanState.mode = "idle";
+      lanState.lobby = null;
+      lanState.plan = null;
+      lanState.notice = null;
+      lanState.refusals = [];
+      lanState.hostedBefore = false;
+      lanState.addresses = [];
+      lanState.choice = "auto";
+      lanEmit();
+    }
+  };
+
   function invoke(command, args) {
     args = args || {};
+    if (command.indexOf("lan_") === 0) {
+      return lanInvoke(command, args);
+    }
     if (command === "ra_login") {
       if (!args.username || !args.password) throw new Error("Enter a mock username and password.");
       raSignIn(args.username);
@@ -1053,7 +1257,7 @@
       emit("pad-live", root.GT4.controlsModel.padLive(summary.pad));
     }
   }, 50);
-  root.GT4_MOCK = { invoke: invoke, listen: listen, emit: emit };
+  root.GT4_MOCK = { invoke: invoke, listen: listen, emit: emit, lan: lanControl };
   if (query.get("update") === "1") {
     setTimeout(function () { emit("update-available", { offers: DEMO_OFFERS }); }, 900);
   }

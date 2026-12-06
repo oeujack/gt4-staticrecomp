@@ -65,3 +65,14 @@ ra_status
 ra_login
 ra_logout
 ra_set_options
+lan_state
+lan_set_adapter
+lan_set_name
+lan_browse
+lan_add_address
+lan_host
+lan_join
+lan_set_ready
+lan_start
+lan_leave
+lan_stop

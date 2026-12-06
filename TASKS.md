@@ -3431,6 +3431,71 @@ an uninterrupted run at the same guest boundary; a coordinated capture boundary 
 in-flight card and disc I/O settled); a CoreGS 2.0 logical state independent of Vulkan handles (the external GS process separate
 or excluded); then the launcher's save and resume flow. Effort is not measured. Starts only on the owner's word after 1.3.0.
 
+### TASK-174 — LAN play: research of the disc's network stack and the game's LAN battle flow (owner, 2026-12-05)
+
+Owner goal: race with friends on a local network, including friends far away through Radmin VPN (a virtual LAN). Retail
+GT4 supports LAN battle for up to 6 consoles through the PS2 Network Adaptor (`docs/ONLINE-NOTES.md`). Branch
+`Jackson/feature/lan-research`; read-only research, no game code changes.
+
+- Disc check (2026-12-05, owner's image `Gran Turismo 4 [NTSC] [DVD-9].iso`, 5,314,478,080 bytes, SHA-256
+  `e4d22e96...1dc1981`): Confirmed `SCUS_973.28` and `CORE.GT4` byte-identical to the v2.00 pins; `SYSTEM.CNF` reads
+  `VER = 1.01` (SHA-256 `160631bf...`), so the full-disc hash differs from `docs/inputs/usa-v2.00.json`. Whether the launcher
+  accepts it is Unknown (to test).
+- Network modules on the disc (`IRX/`): `DEV9.IRX`, `SMAP.IRX`, `INET.IRX`, `INETCTL.IRX`, `NETCNF.IRX`, `PDINETCNF.IRX`,
+  `RTINETB.IRX` (Sony's standard inet stack); `NET/` holds only the network configuration icon.
+- Questions to answer: which game code drives LAN battle (gt4-decomp names: mNetwork, mComm, mNetConf); does it use UDP
+  broadcast, multicast or fixed addresses; which ports; how the network configuration (NETCNF on the memory card) is chosen.
+- Acceptance: a written report in `docs/research/LAN-PLAY.md` with the call flow, the packets and a recommended transport
+  (socket-level HLE on Winsock, or a DEV9/SMAP model bridged to the host network), plus an owner test of retail LAN battle in
+  PCSX2 across two PCs on Radmin VPN as the reference.
+
+### TASK-175 — LAN play: network transport in the runtime (after TASK-174)
+
+Branch `Jackson/feature/lan-transport`. Make the game's network calls reach the host network (the Radmin VPN adapter
+included), following TASK-174's recommendation. Off by default; with it off the game is identical to the reference. Needs
+CTest fixtures for the new IOP/network path and a two-instance loopback test on one PC.
+
+### TASK-176 — LAN play: launcher lobby protocol (after TASK-174)
+
+Branch `Jackson/feature/lan-lobby`. A small launcher-side protocol so launchers on the same (virtual) LAN find each other,
+show who hosts and with what settings, and agree on the game build before a race (every player must run the same executable
+and game data). Rust crate tests with two lobby peers on loopback.
+- State (2026-12-06): **implemented, not merged** (no PR yet). Crate `launcher/crates/gt4l-lan`, protocol and limits in
+  `docs/LAN-LOBBY.md`. Adapter list (Windows `GetAdaptersAddresses`) with Radmin VPN detection by name, then by the
+  26.0.0.0/8 range; `AdapterChoice` stored as text (`auto` or the adapter id) by the launcher's settings model. Versioned
+  JSON datagrams (`GT4LAN` v1, at most 4096 bytes, unknown fields refused, every field validated) on UDP port 10040
+  (configurable; the game's constant is 10030). Discovery by subnet broadcast and by typed address; the host refuses a
+  join on any difference in game target, executable SHA-256, game-data SHA-256, launcher version or simulation setting
+  (game patches and mods), with both values in the reason. Lobby of up to 6 (slot 0 = host), ready flags, 1 s heartbeat,
+  6 s timeout, host leaving closes the lobby; `start` resent until every member acknowledges, then each PC gets a
+  `GameStartPlan` (local address, slot, host flag, host and peer addresses, game port placeholder, race placeholder) for
+  TASK-175. Tests: `cargo test -p gt4l-lan` 13 unit + 12 loopback integration tests pass (8 repeated runs, no flake);
+  clippy clean. Open for TASK-175/177: how the plan reaches the game, firewall prompt, Radmin broadcast reach (owner
+  test). The identity settings are decided (owner, 2026-12-06): every game patch and mod switch and value the launcher
+  passes to the game must match exactly between all players (list in TASK-177).
+
+### TASK-177 — LAN play: launcher online interface (after TASK-176)
+
+Branch `Jackson/feature/interface-online`. The launcher page in the Content Manager style (`docs/ONLINE-NOTES.md`): host or
+join, player list, Radmin VPN hint, then start the game into LAN battle. Both languages (en-US, pt-BR) and the focus checks.
+- State (2026-12-06): **implemented, not merged** (no PR; merges `Jackson/feature/lan-lobby`). Settings > **LAN play**
+  (pt-BR "Jogo em rede"), described in `docs/LAN-LOBBY.md` (LAN play page): adapter selector (Automatic prefers Radmin
+  VPN) with the chosen address and the Radmin hint when none is found; player name; host (lobby name, 2-6 players,
+  first-host firewall note); join from the list or by typed address; lobbies that do not match show the plain reason and
+  cannot be joined; lobby view with players, ready state, the host's refused joins, Ready, host-only Start, Leave/Close.
+  Start stops at the `GameStartPlan` (logged) with the "game side not ready yet" notice; no game launch (TASK-175).
+  Rust: `src/lan.rs` (`LanController` without Tauri, 11 `lan_*` commands, a poller thread emitting `lan-state`, prefs in
+  `lan.json`). **Identity (owner decision, 2026-12-06):** every game patch and mod switch and value the launcher passes
+  to the game must match exactly between all players: settings `trigger_full_range`, `frame_rate`, `vsync`,
+  `check_vu_code`, `performance_report`, game patches `camera_360`, `fov_adjust`, `force_480p`, `force_widescreen`
+  (always on in the build; the executable hash covers them too) and every future mod setting. Owner exception: the screen
+  shape (`display_aspect`, `aspect_fov_extra`) stays outside until a two-PC test shows a desync. Game data = one hash
+  over `CORE.GT4` (Spec II: its executable), `GT4.VOL` and the IOP modules, read once per image version and cached in
+  `lan-disc-hash.json` (path, size, modified time). Both lists with reasons in `docs/LAN-LOBBY.md`. Tests: 17 new `lan::` tests (loopback) and 2 ISO reader tests (`gt4l-disc` `iso_hash`),
+  contract tests updated (commands.list, capability, page calls); focus checks 343/343 (en-US) and 350/350 (pt-BR) with
+  34 new LAN checks; nav-test 217/217; whole launcher workspace 702 pass, 2 fail (the known `gt4l-core` `gs_golden` and
+  `launch_contract` CRLF fixture tests of this `core.autocrlf=true` worktree); clippy clean for `lan.rs`. Open: owner test with two PCs on Radmin (broadcast reach, firewall prompt).
+
 ### TASK-178 — Local build environment on a second PC: EE library from the owner's disc and the v2.00 game (done, 2026-12-06)
 
 Branch `Jackson/feature/lan-transport` (prerequisite of TASK-175, LAN transport). Goal: a working game build on a PC that had

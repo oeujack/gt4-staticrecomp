@@ -140,6 +140,60 @@ impl Iso {
         Err(IsoError::FileNotFound(name.to_string()))
     }
 
+    /// The files and folders of a directory (`""` = the root, `IRX` = a folder in the root), without `.` and `..`, in disc
+    /// order. Folder entries come back too; their size is the directory extent.
+    pub fn list(&mut self, directory_path: &str) -> Result<Vec<FileEntry>, IsoError> {
+        let directory = if directory_path.trim_matches('/').is_empty() {
+            self.root.clone()
+        } else {
+            self.find_path(directory_path)?
+        };
+        let directory_bytes = directory.size_bytes.min(MAX_DIRECTORY_BYTES);
+        let records = read_at(&mut self.file, directory.extent_sector * SECTOR_BYTES, directory_bytes as usize)
+            .map_err(|_| IsoError::Truncated(format!("directory {}", directory.name)))?;
+        let mut entries = Vec::new();
+        let mut offset = 0usize;
+        while offset < records.len() {
+            let length = records[offset] as usize;
+            if length == 0 {
+                offset = (offset / SECTOR_BYTES as usize + 1) * SECTOR_BYTES as usize;
+                continue;
+            }
+            if offset + length > records.len() {
+                break;
+            }
+            if let Some(entry) = parse_record(&records[offset..offset + length]) {
+                if entry.name != "." && entry.name != ".." {
+                    entries.push(entry);
+                }
+            }
+            offset += length;
+        }
+        Ok(entries)
+    }
+
+    /// Lowercase hex SHA-256 of a file, read in 1 MiB pieces (for large files such as the 2.4 GB `GT4.VOL`).
+    pub fn sha256(&mut self, entry: &FileEntry) -> Result<String, IsoError> {
+        use sha2::{Digest, Sha256};
+        let end = entry.extent_sector * SECTOR_BYTES + entry.size_bytes;
+        if end > self.length_bytes {
+            return Err(IsoError::Truncated(format!("{} data", entry.name)));
+        }
+        self.file.seek(SeekFrom::Start(entry.extent_sector * SECTOR_BYTES))?;
+        let mut hasher = Sha256::new();
+        let mut left = entry.size_bytes;
+        let mut buffer = vec![0u8; 1024 * 1024];
+        while left > 0 {
+            let piece = left.min(buffer.len() as u64) as usize;
+            self.file
+                .read_exact(&mut buffer[..piece])
+                .map_err(|_| IsoError::Truncated(format!("{} data", entry.name)))?;
+            hasher.update(&buffer[..piece]);
+            left -= piece as u64;
+        }
+        Ok(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+    }
+
     /// Reads a whole file, refusing anything larger than `limit_bytes`.
     pub fn read(&mut self, entry: &FileEntry, limit_bytes: u64) -> Result<Vec<u8>, IsoError> {
         if entry.size_bytes > limit_bytes {
