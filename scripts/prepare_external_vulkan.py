@@ -94,6 +94,20 @@ PORTABLE_CHECK_HOOKS = [
 ]
 
 
+# TASK-175: one call right after ps2::boot() in the derived host main.cpp, when the IOP kernel has just been reset and
+# before the guest loads any IOP module (native/boot_hook.cpp; the LAN transport registers its IOP services there and
+# registers nothing when its switches are off). Applied on top of --portable-check; the port carries its own pin
+# (docs/inputs/slice513-port.json).
+BOOT_HOOKS = [
+    ('void register_generated_vu();\n',
+     'void register_generated_vu();\n'
+     'void gt4_after_boot(); // TASK-175: native/boot_hook.cpp\n'),
+    ('        ps2::boot(entry, args);\n',
+     '        ps2::boot(entry, args);\n'
+     '        gt4_after_boot();\n'),
+]
+
+
 def apply_hooks(source, hooks, what):
     """Applies (anchor, replacement) pairs, each anchor exactly once; checks that removing them restores the input."""
     result = source
@@ -114,6 +128,11 @@ def apply_hooks(source, hooks, what):
 def apply_portable_check_hooks(source):
     """Splices the TASK-059 --portable-check entry and the TASK-058 headless card flush into the derived main.cpp."""
     return apply_hooks(source, PORTABLE_CHECK_HOOKS, 'portable check')
+
+
+def apply_boot_hooks(source):
+    """Splices the TASK-175 post-boot call into the derived main.cpp."""
+    return apply_hooks(source, BOOT_HOOKS, 'boot hook')
 
 
 def apply_gs_stream_hooks(source):
@@ -139,7 +158,7 @@ def replace_section(source, start, end, replacement):
     return source[:first] + replacement + '\n\n' + source[last:]
 
 
-def prepare(output, assets_root=None, gs_stream=False, portable_check=False):
+def prepare(output, assets_root=None, gs_stream=False, portable_check=False, boot_hook=False):
     output = output.resolve()
     assets_root = Path(assets_root or ROOT).resolve()
     # A worktree has no private/ of its own: the derived port may live in the assets checkout's private/.
@@ -211,6 +230,8 @@ std::uint32_t g_decoded_used = 0;'''
         '    _putenv_s("PS2_GS", "gpu");\n    register_generated_code();')
     if portable_check:
         host_source = apply_portable_check_hooks(host_source)
+    if boot_hook:
+        host_source = apply_boot_hooks(host_source)
     (output / 'main.cpp').write_text(host_source, encoding='utf-8')
 
 
@@ -223,5 +244,8 @@ if __name__ == '__main__':
     parser.add_argument('--portable-check', action='store_true',
                         help='TASK-178: add the TASK-059 --portable-check entry and the TASK-058 headless card flush to '
                              'main.cpp (port slice508-port, pinned by docs/inputs/slice508-port.json)')
+    parser.add_argument('--boot-hook', action='store_true',
+                        help='TASK-175: call gt4_after_boot() right after ps2::boot() in main.cpp (port slice513-port, '
+                             'pinned by docs/inputs/slice513-port.json; use with --portable-check)')
     options = parser.parse_args()
-    prepare(options.output, options.assets_root, options.gs_stream_hooks, options.portable_check)
+    prepare(options.output, options.assets_root, options.gs_stream_hooks, options.portable_check, options.boot_hook)

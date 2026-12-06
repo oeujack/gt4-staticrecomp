@@ -1,5 +1,9 @@
 # Current Status
 
+## TASK-175 LAN transport (2026-12-06)
+
+Multi-LAN Race reaches the no-interface dialog in slice514. The IOP trace and remaining ABI questions are recorded in docs/LAN-TRANSPORT.md. Winsock and two-instance tests are pending.
+
 ## TASK-178: local build environment on a second PC (2026-12-06)
 
 For TASK-175 (LAN), the v2.00 game was built from nothing on a second PC from the owner's disc (`docs/BUILD-LOCAL.md`): ELF,

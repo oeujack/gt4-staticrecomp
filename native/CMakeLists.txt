@@ -61,7 +61,8 @@ if(GT4_PERF_RUNTIME_SOURCE)
     # scripts/prepare_external_vulkan.py --portable-check (its own pin docs/inputs/slice508-port.json; not the rc14 port).
     if((PORT STREQUAL "${GT4_PRIVATE_BASE}/private/slice191-gs-stream-port" OR
         PORT STREQUAL "${GT4_PRIVATE_BASE}/private/slice200-port" OR
-        PORT STREQUAL "${GT4_PRIVATE_BASE}/private/slice508-port") AND
+        PORT STREQUAL "${GT4_PRIVATE_BASE}/private/slice508-port" OR
+        PORT STREQUAL "${GT4_PRIVATE_BASE}/private/slice513-port") AND
        SHADERS STREQUAL "${GT4_PRIVATE_BASE}/private/slice153-pacing-shaders")
         # TASK-035 (slice191): the slice153 pacing port with the GS stream seam in gs.cpp
         # (prepare_external_vulkan.py --gs-stream-hooks); needs the slice191 runtime capsule.
@@ -715,6 +716,11 @@ if(GT4_PERF_RUNTIME_SOURCE)
         file(READ "${GT4_ROOT}/docs/inputs/slice508-port.json" perf_inputs_manifest)
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${GT4_ROOT}/docs/inputs/slice508-port.json")
     endif()
+    # TASK-175: the LAN transport port (slice508-port plus the gt4_after_boot() call) pins its own inputs the same way.
+    if(PORT STREQUAL "${GT4_PRIVATE_BASE}/private/slice513-port")
+        file(READ "${GT4_ROOT}/docs/inputs/slice513-port.json" perf_inputs_manifest)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${GT4_ROOT}/docs/inputs/slice513-port.json")
+    endif()
     execute_process(COMMAND git -C "${DONOR}" rev-parse HEAD OUTPUT_VARIABLE perf_donor_head
         OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE perf_git_result)
     execute_process(COMMAND git -C "${DONOR}" status --porcelain --untracked-files=all
@@ -982,6 +988,14 @@ add_executable(gt4vulkan "${PORT}/main.cpp" game_main.cpp standalone.cpp window.
 target_sources(gt4vulkan PRIVATE camera_360_hook.cpp fov_adjust_hook.cpp)
 # TASK-095: the same for the 2D overlay ortho calls and the strobe text (native/display_aspect.hpp).
 target_sources(gt4vulkan PRIVATE display_aspect_hook.cpp)
+# TASK-175: LAN play. gt4_lan holds the pure parts (start plan reader, Winsock socket table); lan_iop.cpp registers the IOP
+# services and boot_hook.cpp is the gt4_after_boot() the slice513 port calls after ps2::boot(). With GT4_LAN_PLAN and
+# GT4_LAN_TRACE unset nothing is registered; a port without the hook never calls it.
+add_library(gt4_lan STATIC lan_plan.cpp)
+target_compile_options(gt4_lan PRIVATE /W4)
+target_link_libraries(gt4_lan PUBLIC ws2_32)
+target_sources(gt4vulkan PRIVATE boot_hook.cpp lan_iop.cpp)
+target_link_libraries(gt4vulkan PRIVATE gt4_lan)
 if(GT4_TARGET STREQUAL "spec2")
     # TASK-100 S4: the second target links its own library, so it gets its own executable and never replaces v2.00.
     set_target_properties(gt4vulkan PROPERTIES OUTPUT_NAME gt4vulkan-spec2)

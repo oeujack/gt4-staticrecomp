@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "slice": 513,
+  "date": "2026-12-06",
+  "task": "TASK-175",
+  "purpose": "LAN transport development port: slice508-port (--gs-stream-hooks --portable-check) plus the TASK-175 call to gt4_after_boot() right after ps2::boot() (--boot-hook), where native/boot_hook.cpp installs the LAN IOP services. gpu.cpp, gpu.hpp and gs.cpp are identical to slice508-port; main.cpp differs by the two hook lines. Not the rc14 port.",
+  "recipe": "scripts/prepare_external_vulkan.py <assets>/private/slice513-port --assets-root <assets> --gs-stream-hooks --portable-check --boot-hook",
+  "donor_revision": "1b4808793a12c45125262fd2d5f50a9ec9f7c020",
+  "inputs": {
+    "PORT": {
+      "gpu.cpp": "3dae945726eab5cbf67dd30e1d0aee0ac921bb72f93a94fbd4340b607c4dce03",
+      "gpu.hpp": "28e50f7b1af97a9bb4ef42501048699d329ac7303ba98226baab87679f31c71f",
+      "gs.cpp": "12a989e6739684e90c2eb4b9b09851c016052694bf1f0c62dfa40bb0f4e5a6e0",
+      "main.cpp": "97fbc36a1d105f9184dfea7ff7f874ca42d75821633de8a5e261802a55770a15"
+    },
+    "SHADERS": {
+      "copy_read.spv": "b7ebe576bb96d554d225c11ce08a84f3b059cadebb71249bd29cd6b07c2dd1d6",
+      "copy_write.spv": "00a9f2b3bb3565d5a715a7ae4c78f839703dba1583c138428e4c70931e6cb23c",
+      "decode.spv": "df24d5e26904964d2dc1782aba006b125d5b1d4b54c735b0bdda7c03d0c38856",
+      "display.spv": "d575ad4e572c7cc47ddb93d0f6980072d972f8048dfb08d544f0e4ec300ff6e2",
+      "load_clut.spv": "a24f033fcf886084a3cf36c3c024b86893343761e6fa969b7e6366ba4f91cec9",
+      "raster.spv": "1d81e698dabc4102558e4df7b8f41d440c995d0a4f2c5286a2a974b8e4677f20",
+      "resolve.spv": "4e68027a902068135e8aef939363c72bb936f0d1bdba51090cd5c44f13be55d3",
+      "snapshot.spv": "bfcd7fd98d4999670f82de4cb824079bb021639a6d80dd08e82e2b04d3d0ffe7",
+      "upload.spv": "4e0ef1e4aaf00ad6c63e068b33886b56e4cb310df17904b0037e951c2070a72c"
+    }
+  },
+  "same_as_slice508_port": {
+    "gpu.cpp": true,
+    "gpu.hpp": true,
+    "gs.cpp": true,
+    "main.cpp": false
+  }
+}
