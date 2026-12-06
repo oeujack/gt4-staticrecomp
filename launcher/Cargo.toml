@@ -7,6 +7,7 @@ members = [
     "crates/gt4controls",
     "crates/gt4l-platform",
     "crates/gt4l-tauri",
+    "crates/gt4l-lan",
 ]
 
 [workspace.package]

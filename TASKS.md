@@ -3460,6 +3460,18 @@ CTest fixtures for the new IOP/network path and a two-instance loopback test on 
 Branch `Jackson/feature/lan-lobby`. A small launcher-side protocol so launchers on the same (virtual) LAN find each other,
 show who hosts and with what settings, and agree on the game build before a race (every player must run the same executable
 and game data). Rust crate tests with two lobby peers on loopback.
+- State (2026-12-06): **implemented, not merged** (no PR yet). Crate `launcher/crates/gt4l-lan`, protocol and limits in
+  `docs/LAN-LOBBY.md`. Adapter list (Windows `GetAdaptersAddresses`) with Radmin VPN detection by name, then by the
+  26.0.0.0/8 range; `AdapterChoice` stored as text (`auto` or the adapter id) by the launcher's settings model. Versioned
+  JSON datagrams (`GT4LAN` v1, at most 4096 bytes, unknown fields refused, every field validated) on UDP port 10040
+  (configurable; the game's constant is 10030). Discovery by subnet broadcast and by typed address; the host refuses a
+  join on any difference in game target, executable SHA-256, game-data SHA-256, launcher version or simulation setting
+  (game patches and mods), with both values in the reason. Lobby of up to 6 (slot 0 = host), ready flags, 1 s heartbeat,
+  6 s timeout, host leaving closes the lobby; `start` resent until every member acknowledges, then each PC gets a
+  `GameStartPlan` (local address, slot, host flag, host and peer addresses, game port placeholder, race placeholder) for
+  TASK-175. Tests: `cargo test -p gt4l-lan` 13 unit + 12 loopback integration tests pass (8 repeated runs, no flake);
+  clippy clean. Open for TASK-175/177: which settings go into the identity, how the plan reaches the game, firewall
+  prompt, Radmin broadcast reach (owner test).
 
 ### TASK-177 — LAN play: launcher online interface (after TASK-176)
 
