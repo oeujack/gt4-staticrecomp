@@ -3430,3 +3430,38 @@ compatibility pin (executable, target, disc, renderer, settings); a disposable d
 an uninterrupted run at the same guest boundary; a coordinated capture boundary (EE, VU and GS workers fenced, GPU work finished,
 in-flight card and disc I/O settled); a CoreGS 2.0 logical state independent of Vulkan handles (the external GS process separate
 or excluded); then the launcher's save and resume flow. Effort is not measured. Starts only on the owner's word after 1.3.0.
+
+### TASK-174 — LAN play: research of the disc's network stack and the game's LAN battle flow (owner, 2026-12-05)
+
+Owner goal: race with friends on a local network, including friends far away through Radmin VPN (a virtual LAN). Retail
+GT4 supports LAN battle for up to 6 consoles through the PS2 Network Adaptor (`docs/ONLINE-NOTES.md`). Branch
+`Jackson/feature/lan-research`; read-only research, no game code changes.
+
+- Disc check (2026-12-05, owner's image `Gran Turismo 4 [NTSC] [DVD-9].iso`, 5,314,478,080 bytes, SHA-256
+  `e4d22e96...1dc1981`): Confirmed `SCUS_973.28` and `CORE.GT4` byte-identical to the v2.00 pins; `SYSTEM.CNF` reads
+  `VER = 1.01` (SHA-256 `160631bf...`), so the full-disc hash differs from `docs/inputs/usa-v2.00.json`. Whether the launcher
+  accepts it is Unknown (to test).
+- Network modules on the disc (`IRX/`): `DEV9.IRX`, `SMAP.IRX`, `INET.IRX`, `INETCTL.IRX`, `NETCNF.IRX`, `PDINETCNF.IRX`,
+  `RTINETB.IRX` (Sony's standard inet stack); `NET/` holds only the network configuration icon.
+- Questions to answer: which game code drives LAN battle (gt4-decomp names: mNetwork, mComm, mNetConf); does it use UDP
+  broadcast, multicast or fixed addresses; which ports; how the network configuration (NETCNF on the memory card) is chosen.
+- Acceptance: a written report in `docs/research/LAN-PLAY.md` with the call flow, the packets and a recommended transport
+  (socket-level HLE on Winsock, or a DEV9/SMAP model bridged to the host network), plus an owner test of retail LAN battle in
+  PCSX2 across two PCs on Radmin VPN as the reference.
+
+### TASK-175 — LAN play: network transport in the runtime (after TASK-174)
+
+Branch `Jackson/feature/lan-transport`. Make the game's network calls reach the host network (the Radmin VPN adapter
+included), following TASK-174's recommendation. Off by default; with it off the game is identical to the reference. Needs
+CTest fixtures for the new IOP/network path and a two-instance loopback test on one PC.
+
+### TASK-176 — LAN play: launcher lobby protocol (after TASK-174)
+
+Branch `Jackson/feature/lan-lobby`. A small launcher-side protocol so launchers on the same (virtual) LAN find each other,
+show who hosts and with what settings, and agree on the game build before a race (every player must run the same executable
+and game data). Rust crate tests with two lobby peers on loopback.
+
+### TASK-177 — LAN play: launcher online interface (after TASK-176)
+
+Branch `Jackson/feature/interface-online`. The launcher page in the Content Manager style (`docs/ONLINE-NOTES.md`): host or
+join, player list, Radmin VPN hint, then start the game into LAN battle. Both languages (en-US, pt-BR) and the focus checks.
